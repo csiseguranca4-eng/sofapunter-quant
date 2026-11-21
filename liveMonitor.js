@@ -1916,7 +1916,7 @@ const alertasZebraEnviados = new Set();
 const alertasAbafaEnviados = new Set();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
-const TETO_SNIPER_DIA = 3750;
+const TETO_SNIPER_DIA = 6200;
 const COOLDOWN_ESTATISTICA_MS = 120000;
 const MAX_ESTATISTICAS_POR_CICLO = 6;
 const MAX_ODDS_POR_CICLO = 3;
@@ -2695,7 +2695,7 @@ async function cicloSniperXG() {
     console.warn(`[SNIPER] ciclo ignorado: ${erro?.message || erro}`);
   } finally {
     sniperEmCurso = false;
-    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Cota Sniper hoje: ${consumoSniper.total}/3750`);
+    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Cota Sniper hoje: ${consumoSniper.total}/${TETO_SNIPER_DIA}`);
   }
 }
 
