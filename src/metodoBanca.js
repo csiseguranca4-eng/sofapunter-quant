@@ -1,6 +1,7 @@
 import { calcularProtocoloMensal } from './utils/gestaoSniperEngine.js';
 
-export const BANCA_OPERACIONAL = 69.16;
+export const BANCA_OPERACIONAL = 52.79;
+export const CORTE_BANCA_MS = Date.parse('2026-11-21T23:42:00.000Z');
 export const STAKE_PADRAO = 4;
 export const INICIO_METODO = '2026-11-14';
 export const CORTE_REGISTRO_MS = Date.parse('2026-11-14T15:00:00.000Z');
@@ -84,21 +85,12 @@ export function agruparDias(linhas, monthKey) {
 }
 
 export const LIMITE_CLIQUES_MES = 30;
-export const APORTE_PROTOCOLO = 35;
+export const APORTE_PROTOCOLO = 22;
 export const META_PROTOCOLO = 5000;
 const CHAVE_APORTES = 'sp_protocolo_aportes';
+const CHAVE_CORTE_BANCA = 'sp_banca_corte';
 
-export function calcularStakeDoMes(bancaInicialDoMes) {
-  const regra = calcularProtocoloMensal(bancaInicialDoMes);
-  return {
-    fase: regra.fase,
-    percentual: regra.percentual,
-    stake: regra.stakeCongelada,
-    risco80: regra.riscoRealCorte80
-  };
-}
-
-export function lerAportes() {
+function lerAportesSalvos() {
   try {
     const lista = JSON.parse(localStorage.getItem(CHAVE_APORTES) || '[]');
     if (!Array.isArray(lista)) return [];
@@ -113,6 +105,33 @@ export function lerAportes() {
   } catch {
     return [];
   }
+}
+
+export function sincronizarBancaLayback() {
+  try {
+    if (localStorage.getItem(CHAVE_CORTE_BANCA) === String(BANCA_OPERACIONAL)) return;
+    const lista = lerAportesSalvos().filter((item) => Math.abs(item.valor - 35) > 0.001);
+    localStorage.setItem(CHAVE_APORTES, JSON.stringify(lista));
+    localStorage.setItem('sp_current_bank', String(BANCA_OPERACIONAL));
+    localStorage.setItem(CHAVE_CORTE_BANCA, String(BANCA_OPERACIONAL));
+  } catch {
+    /* o navegador pode bloquear o storage */
+  }
+}
+
+export function calcularStakeDoMes(bancaInicialDoMes) {
+  const regra = calcularProtocoloMensal(bancaInicialDoMes);
+  return {
+    fase: regra.fase,
+    percentual: regra.percentual,
+    stake: regra.stakeCongelada,
+    risco80: regra.riscoRealCorte80
+  };
+}
+
+export function lerAportes() {
+  sincronizarBancaLayback();
+  return lerAportesSalvos();
 }
 
 export function registrarAporteProtocolo(mes, valor = APORTE_PROTOCOLO) {

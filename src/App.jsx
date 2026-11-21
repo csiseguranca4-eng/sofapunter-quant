@@ -11,7 +11,7 @@ import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
 import AuditoriaRoi from './AuditoriaRoi.jsx';
 import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, cabeModo, calcularProtocoloMensal, contarCliquesMes, gravarModoProtocolo, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
-import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_REGISTRO_MS, INICIO_METODO, LIMITE_CLIQUES_MES, STAKE_PADRAO, lerAportes, registrarAporteProtocolo } from './metodoBanca.js';
+import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, LIMITE_CLIQUES_MES, STAKE_PADRAO, lerAportes, registrarAporteProtocolo } from './metodoBanca.js';
 
 function nomesIguais(a, b) {
   const limpar = (valor) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -452,9 +452,17 @@ function apostaDoMetodo(aposta) {
   return !Number.isFinite(marco) || marco <= 0 || marco >= CORTE_REGISTRO_MS;
 }
 
+function apostaContaNaBanca(aposta) {
+  if (!apostaDoMetodo(aposta)) return false;
+  const marco = Number(aposta?.timestamp);
+  if (Number.isFinite(marco) && marco > 0) return marco >= CORTE_BANCA_MS;
+  const dia = dataCalendarioLocal(aposta?.date);
+  return Boolean(dia) && dia >= '2026-11-22';
+}
+
 function bancaConsolidada(apostas) {
   const lucro = (Array.isArray(apostas) ? apostas : [])
-    .filter(apostaDoMetodo)
+    .filter(apostaContaNaBanca)
     .reduce((total, aposta) => total + entryNetProfit(aposta), 0);
   const aportes = lerAportes().reduce((total, item) => total + (Number(item.valor) || 0), 0);
   return roundMoney(BANCA_OPERACIONAL + lucro + aportes);
@@ -2022,7 +2030,7 @@ export default function App() {
   const monthLedger = useMemo(() => {
     const profits = new Map();
     sheetBets.forEach((bet) => {
-      if (!apostaDoMetodo(bet)) return;
+      if (!apostaContaNaBanca(bet)) return;
       if (bet.status !== 'GREEN' && bet.status !== 'RED' && bet.status !== 'CASHOUT') return;
       const key = normalizeDate(bet.date).slice(0, 7);
       if (!/^\d{4}-\d{2}$/.test(key)) return;
@@ -2091,6 +2099,7 @@ export default function App() {
     stake: regraStake.stakeCongelada,
     fase: regraStake.fase,
     percentual: regraStake.percentual,
+    legenda: regraStake.legenda,
     usados: cliquesOperacao,
     restantes: statusMes.cliquesRestantes,
     teto: statusMes.bloqueadoPorCliques
@@ -3026,7 +3035,7 @@ export default function App() {
                       aria-readonly="true"
                       className="mt-1 w-full min-h-[42px] bg-[#0d1117] border border-slate-700 rounded-lg px-3 text-sm text-white outline-none cursor-not-allowed"
                     />
-                    <span className="mt-1 block text-[11px] font-semibold text-sky-300">Stake Travada pelo Protocolo (Fase {protocoloRef.current.fase} • {(Number(protocoloRef.current.percentual) * 100).toFixed(1).replace('.', ',')}%)</span>
+                    <span className="mt-1 block text-[11px] font-semibold text-sky-300">Stake Travada pelo Protocolo ({protocoloRef.current.legenda})</span>
                     <span className="mt-1 block text-[11px] font-semibold text-amber-300">{avisoStop(entradaManual.modo, protocoloRef.current.stake)}</span>
                   </label>
                 </div>

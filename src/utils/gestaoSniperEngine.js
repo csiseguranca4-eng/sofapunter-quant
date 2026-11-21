@@ -1,5 +1,5 @@
 const META_BANCA = 5000;
-const APORTE_MENSAL = 35;
+const APORTE_MENSAL = 22;
 const TAXA_MENSAL = 0.08;
 const LIMITE_CLIQUES = 30;
 const MARCOS = [1, 6, 12, 24, 32, 36, 48, 55];
@@ -97,23 +97,19 @@ function arredondar(valor) {
 export function calcularProtocoloMensal(bancaInicialMes) {
   const banca = Number(bancaInicialMes);
   const base = Number.isFinite(banca) && banca > 0 ? banca : 0;
-  let fase = 1;
-  let percentual = 0.055;
-  if (base >= 2000) {
-    fase = 3;
-    percentual = 0.035;
-  } else if (base >= 500) {
-    fase = 2;
-    percentual = 0.045;
-  }
   const stakeCongelada = base > 0
-    ? Math.max(0.5, Math.round((base * percentual) / 0.5) * 0.5)
+    ? Math.max(4, Number((base * 0.02).toFixed(2)))
     : 0;
-  const riscoRealCorte80 = arredondar(stakeCongelada * 0.5);
+  const regraDoisPorCento = base >= 200;
+  const percentual = regraDoisPorCento || !(base > 0) ? 0.02 : stakeCongelada / base;
+  const riscoRealCorte80 = arredondar(stakeCongelada / 2);
   const riscoRealPctBanca = base > 0 ? arredondar((riscoRealCorte80 / base) * 100) : 0;
+  const percentualTexto = `${(percentual * 100).toFixed(1).replace('.', ',')}%`;
   return {
-    fase,
+    fase: regraDoisPorCento ? 2 : 1,
     percentual,
+    pisoPolymarket: base > 0 && !regraDoisPorCento,
+    legenda: regraDoisPorCento ? 'Regra 2% da banca' : `Piso Polymarket · ${percentualTexto} da banca`,
     stakeCongelada: arredondar(stakeCongelada),
     riscoRealCorte80,
     riscoRealPctBanca

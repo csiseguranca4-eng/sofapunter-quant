@@ -1,15 +1,11 @@
 import { useMemo, useState } from 'react';
-import { reais } from './metodoBanca.js';
+import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, reais } from './metodoBanca.js';
 import { avaliarStatusMensal, calcularProtocoloMensal, formatarCota, simularTrajetoria5k } from './utils/gestaoSniperEngine.js';
-
-function percentualFase(percentual) {
-  return `${(Number(percentual) * 100).toFixed(1).replace('.', ',')}%`;
-}
 
 export default function CardAporteBlindado({
   mes = '',
-  bancaInicialMes = 69.16,
-  bancaAtual = 69.16,
+  bancaInicialMes = BANCA_OPERACIONAL,
+  bancaAtual = BANCA_OPERACIONAL,
   lucroMes = null,
   cliquesUsados = 0,
   aportes = [],
@@ -40,10 +36,10 @@ export default function CardAporteBlindado({
         <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
           <h3 className="text-sm font-bold text-white">Aporte Condicionado (CDB Liquidez Diária Inter)</h3>
           <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-            O aporte de US$ 35,00 entra na banca quando o mês fecha +8% sobre a banca do dia 1º.
+            O aporte de {reais(APORTE_PROTOCOLO)} entra na banca quando o mês fecha +8% sobre a banca do dia 1º.
           </p>
           <div className="mt-3 flex justify-between gap-3 text-[11px]">
-            <span className="text-slate-300">Meta {reais(status.lucroAlvo)} · lucro {reais(status.lucroMes, true)}</span>
+            <span className="text-slate-300">Meta {reais(status.lucroAlvo, true)} · lucro {reais(status.lucroMes, true)}</span>
             <span className={status.metaBatida ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
               {status.metaBatida ? 'Meta batida' : `Faltam ${reais(status.faltaParaMeta)}`}
             </span>
@@ -57,9 +53,9 @@ export default function CardAporteBlindado({
             onClick={onRegistrarAporte}
             className={`mt-3 min-h-[42px] w-full rounded-lg text-sm font-bold ${status.podeAportar ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}`}
           >
-            Confirmar Aporte CDB (+US$ 35,00)
+            Confirmar Aporte CDB (+{reais(APORTE_PROTOCOLO)})
           </button>
-          {jaRegistrado ? <p className="text-[11px] text-emerald-300 mt-2">Aporte de US$ 35,00 já somado à banca neste mês.</p> : null}
+          {jaRegistrado ? <p className="text-[11px] text-emerald-300 mt-2">Aporte de {reais(APORTE_PROTOCOLO)} já somado à banca neste mês.</p> : null}
         </article>
 
         <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
@@ -73,7 +69,7 @@ export default function CardAporteBlindado({
             <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-2">
               <div className="text-[10px] text-slate-400">Stake congelada</div>
               <div className="text-sm font-bold text-emerald-300">{reais(protocolo.stakeCongelada)}</div>
-              <div className="text-[10px] text-slate-400">Fase {protocolo.fase} • {percentualFase(protocolo.percentual)}</div>
+              <div className="text-[10px] text-slate-400">{protocolo.legenda}</div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-2">
               <div className="text-[10px] text-slate-400">Corte aos 80'</div>
@@ -105,7 +101,7 @@ export default function CardAporteBlindado({
               onClick={() => setComAporte(true)}
               className={`min-h-[42px] px-3 text-xs font-bold ${comAporte ? 'bg-emerald-400 text-slate-950' : 'bg-slate-900 text-slate-300'}`}
             >
-              Com Aporte (+US$ 35/mês)
+              Com Aporte (+US$ {APORTE_PROTOCOLO}/mês)
             </button>
             <button
               type="button"
