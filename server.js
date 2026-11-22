@@ -14,7 +14,7 @@ import { registrarResultadoNaNuvem } from './lib/apostasSupabase.js';
 
 const require = createRequire(import.meta.url);
 const { analisarOportunidadesQuant, ancorarNoMercado, calcularOddsQuant, calibrarLambdasH2H, confrontoDeGols, deveIgnorarPartida, favoritoDoConfronto, montarMercadosAdicionais, probabilidadesPoisson } = require('./services/quantEngine.js');
-const { buscarIdEquipa, obterEstatisticasEquipa, calcularMediasConfronto, obterClassificacao, obterH2H, obterUltimosJogos, obterFixtureAoVivo, listarFixturesAoVivo, listarFixturesDoDia } = require('./services/apiFootball.js');
+const { buscarIdEquipa, obterEstatisticasEquipa, calcularMediasConfronto, obterClassificacao, obterH2H, obterUltimosJogos, obterFixtureAoVivo, listarFixturesAoVivo, listarFixturesDoDia, relatorioCota } = require('./services/apiFootball.js');
 const { MODELOS_GEMINI, cabecalhosGemini, calcularIndiceRitmo, gerarPromptTaticoQuant } = require('./services/tacticalEngine.js');
 
 const app = express();
@@ -602,6 +602,10 @@ app.post(comESemApi('/api/apostas-futebol/resultado'), async (req, res) => {
   } catch (e) {
     res.status(500).json({ success: false, message: e.message });
   }
+});
+
+app.get(comESemApi('/api/quota-report'), (_req, res) => {
+  res.json({ success: true, ...relatorioCota() });
 });
 
 // =========================================================================

@@ -55,14 +55,82 @@ function erroTransitorio(error) {
 }
 
 const CACHE_ESTATICO_MS = 12 * 60 * 60 * 1000;
+const CACHE_DIA_COMPARTILHADO_MS = 60 * 1000;
 const TTL_AO_VIVO_MS = 30000;
+const PISO_SALDO = 150;
+const INTERVALO_RELATORIO_MS = 30 * 60 * 1000;
 const cacheEstatico = new Map();
 const cacheAoVivo = { em: 0, corpo: null, voo: null };
+const pedidosEmVoo = new Map();
 const saldoApi = { remaining: null, limit: null, pausaAte: 0 };
+const consumoDia = { dia: '', porOrigem: {} };
+let avisoPiso = false;
 
 function proximoResetUtc() {
   const agora = new Date();
   return Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), agora.getUTCDate() + 1);
+}
+
+function diaCotaUtc() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function garantirDiaCota() {
+  const dia = diaCotaUtc();
+  if (consumoDia.dia === dia) return;
+  consumoDia.dia = dia;
+  consumoDia.porOrigem = {};
+  avisoPiso = false;
+}
+
+function classificarOrigem(caminho, origem) {
+  if (origem) return String(origem);
+  const texto = String(caminho || '');
+  if (texto.startsWith('/fixtures?live=all')) return 'live_all';
+  if (texto.includes('/fixtures?date=')) return 'jogos_do_dia';
+  if (texto.startsWith('/odds')) return 'odds';
+  if (texto.startsWith('/fixtures/statistics')) return 'estatisticas';
+  if (texto.startsWith('/fixtures?id=')) return 'carpina_fixture';
+  if (
+    texto.startsWith('/teams')
+    || texto.startsWith('/leagues')
+    || texto.startsWith('/standings')
+    || texto.startsWith('/fixtures/headtohead')
+    || texto.startsWith('/fixtures?team=')
+  ) return 'quant';
+  return 'outros';
+}
+
+function registrarConsumo(origem) {
+  garantirDiaCota();
+  consumoDia.porOrigem[origem] = (consumoDia.porOrigem[origem] || 0) + 1;
+}
+
+function relatorioCota() {
+  garantirDiaCota();
+  const porOrigem = { ...consumoDia.porOrigem };
+  const total = Object.values(porOrigem).reduce((soma, valor) => soma + valor, 0);
+  return {
+    dia: consumoDia.dia,
+    fuso: 'UTC',
+    remaining: saldoApi.remaining,
+    limit: saldoApi.limit,
+    piso: PISO_SALDO,
+    pausada: saldoApi.pausaAte > Date.now(),
+    total,
+    porOrigem
+  };
+}
+
+function imprimirRelatorioCota(motivo) {
+  const relatorio = relatorioCota();
+  const partes = Object.entries(relatorio.porOrigem)
+    .sort((a, b) => b[1] - a[1])
+    .map(([nome, qtd]) => `${nome}=${qtd}`)
+    .join(' | ') || 'nenhuma chamada neste processo';
+  const restante = relatorio.remaining == null ? '—' : relatorio.remaining;
+  const limite = relatorio.limit == null ? '—' : relatorio.limit;
+  console.log(`[COTA] ${motivo} | dia UTC ${relatorio.dia} | saldo ${restante}/${limite} | pedidos deste processo ${relatorio.total} | ${partes}`);
 }
 
 function registrarSaldo(resposta) {
@@ -70,8 +138,16 @@ function registrarSaldo(resposta) {
   const limit = Number(resposta.headers.get('x-ratelimit-requests-limit'));
   if (Number.isFinite(remaining)) saldoApi.remaining = remaining;
   if (Number.isFinite(limit)) saldoApi.limit = limit;
-  if (Number.isFinite(remaining) && remaining < 400) saldoApi.pausaAte = proximoResetUtc();
-  else if (Number.isFinite(remaining) && remaining >= 400) saldoApi.pausaAte = 0;
+  if (Number.isFinite(remaining) && remaining < PISO_SALDO) {
+    saldoApi.pausaAte = proximoResetUtc();
+    if (!avisoPiso) {
+      avisoPiso = true;
+      imprimirRelatorioCota(`saldo abaixo de ${PISO_SALDO}`);
+    }
+  } else if (Number.isFinite(remaining) && remaining >= PISO_SALDO) {
+    saldoApi.pausaAte = 0;
+    avisoPiso = false;
+  }
 }
 
 function logSaldo(endpoint) {
@@ -84,22 +160,15 @@ function cotaTravada() {
   return saldoApi.pausaAte > Date.now();
 }
 
-async function pedir(caminho, opcoes = {}, tentativa = 0) {
-  const critico = opcoes.critico === true;
+async function executarPedido(caminho, opcoes, tentativa) {
   const cacheMs = Number(opcoes.cacheMs) || 0;
-  if (cacheMs > 0) {
-    const salvo = cacheEstatico.get(caminho);
-    if (salvo && Date.now() - salvo.em < cacheMs) return salvo.corpo;
-  }
-  if (!critico && cotaTravada()) {
-    throw new Error('API-Football pausada até o reset UTC: saldo abaixo de 400.');
-  }
   try {
     const resposta = await fetch(`${BASE_URL}${caminho}`, {
       headers: cabecalhos(),
       signal: AbortSignal.timeout(15000)
     });
     registrarSaldo(resposta);
+    registrarConsumo(classificarOrigem(caminho, opcoes.origem));
     logSaldo(caminho);
     const corpo = await resposta.json().catch(() => null);
     if (resposta.status === 429) {
@@ -125,14 +194,34 @@ async function pedir(caminho, opcoes = {}, tentativa = 0) {
   }
 }
 
+async function pedir(caminho, opcoes = {}, tentativa = 0) {
+  const critico = opcoes.critico === true;
+  const cacheMs = Number(opcoes.cacheMs) || 0;
+  if (cacheMs > 0) {
+    const salvo = cacheEstatico.get(caminho);
+    if (salvo && Date.now() - salvo.em < cacheMs) return salvo.corpo;
+  }
+  if (!critico && cotaTravada()) {
+    throw new Error(`API-Football pausada até o reset UTC: saldo abaixo de ${PISO_SALDO}.`);
+  }
+  if (tentativa === 0 && pedidosEmVoo.has(caminho)) return pedidosEmVoo.get(caminho);
+  const tarefa = executarPedido(caminho, opcoes, tentativa);
+  if (tentativa > 0) return tarefa;
+  const compartilhado = tarefa.finally(() => {
+    if (pedidosEmVoo.get(caminho) === compartilhado) pedidosEmVoo.delete(caminho);
+  });
+  pedidosEmVoo.set(caminho, compartilhado);
+  return compartilhado;
+}
+
 function aoVivoEmCache() {
   return Boolean(cacheAoVivo.corpo) && Date.now() - cacheAoVivo.em < TTL_AO_VIVO_MS;
 }
 
-async function listarCorpoAoVivo() {
+async function listarCorpoAoVivo(origem = 'live_all') {
   if (aoVivoEmCache()) return cacheAoVivo.corpo;
   if (cacheAoVivo.voo) return cacheAoVivo.voo;
-  cacheAoVivo.voo = pedir('/fixtures?live=all')
+  cacheAoVivo.voo = pedir('/fixtures?live=all', { origem })
     .then((corpo) => {
       cacheAoVivo.em = Date.now();
       cacheAoVivo.corpo = corpo;
@@ -370,7 +459,7 @@ async function mediasCantosRecentes(teamId, leagueId, season) {
 
   const amostras = (await Promise.all(jogos.map(async (jogo) => {
     try {
-      const corpo = await pedir(`/fixtures/statistics?fixture=${jogo.fixture.id}`, { cacheMs: CACHE_ESTATICO_MS });
+      const corpo = await pedir(`/fixtures/statistics?fixture=${jogo.fixture.id}`, { cacheMs: CACHE_ESTATICO_MS, origem: 'quant' });
       const times = Array.isArray(corpo?.response) ? corpo.response : [];
       const proprio = times.find((item) => Number(item?.team?.id) === Number(teamId));
       const adversario = times.find((item) => Number(item?.team?.id) !== Number(teamId));
@@ -614,13 +703,13 @@ function filtrarFixture(jogo) {
 async function obterFixtureAoVivo(fixtureId) {
   const id = Number(fixtureId);
   if (!Number.isFinite(id)) return null;
-  const dados = await pedir(`/fixtures?id=${id}`, { critico: true });
+  const dados = await pedir(`/fixtures?id=${id}`, { critico: true, origem: 'carpina_fixture' });
   const jogo = Array.isArray(dados?.response) ? dados.response[0] : null;
   return filtrarFixture(resumirFixtureAoVivo(jogo));
 }
 
 async function listarFixturesAoVivo() {
-  const dados = await listarCorpoAoVivo();
+  const dados = await listarCorpoAoVivo('carpina_live');
   const lista = Array.isArray(dados?.response) ? dados.response : [];
   return lista.map(resumirFixtureAoVivo).map(filtrarFixture).filter(Boolean);
 }
@@ -628,7 +717,10 @@ async function listarFixturesAoVivo() {
 async function listarFixturesDoDia(dataIso) {
   const data = String(dataIso || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return [];
-  const dados = await pedir(`/fixtures?date=${data}&timezone=${encodeURIComponent('America/Sao_Paulo')}`);
+  const dados = await pedir(`/fixtures?date=${data}&timezone=${encodeURIComponent('America/Sao_Paulo')}`, {
+    cacheMs: CACHE_DIA_COMPARTILHADO_MS,
+    origem: 'jogos_do_dia'
+  });
   const lista = Array.isArray(dados?.response) ? dados.response : [];
   return lista.map(resumirFixtureAoVivo).map(filtrarFixture).filter(Boolean);
 }
@@ -646,8 +738,14 @@ module.exports = {
   listarFixturesDoDia,
   pedir,
   listarCorpoAoVivo,
-  aoVivoEmCache
+  aoVivoEmCache,
+  relatorioCota
 };
+
+const timerRelatorioCota = setInterval(() => {
+  imprimirRelatorioCota('resumo 30 min');
+}, INTERVALO_RELATORIO_MS);
+if (typeof timerRelatorioCota.unref === 'function') timerRelatorioCota.unref();
 
 if (require.main === module) {
     console.log("=== TESTANDO CONEXÃO API-FOOTBALL COM FLAMENGO ===");

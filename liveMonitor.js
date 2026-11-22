@@ -2145,9 +2145,16 @@ function reservarCotaSniper() {
   return true;
 }
 
+function origemDoPedidoSniper(caminho) {
+  const texto = String(caminho || '');
+  if (texto.startsWith('/odds')) return 'odds';
+  if (texto.startsWith('/fixtures/statistics')) return 'sniper_stats';
+  return 'outros';
+}
+
 async function pedirApiSniper(caminho) {
   if (!reservarCotaSniper()) return null;
-  const corpo = await clienteApiSniper().pedir(caminho);
+  const corpo = await clienteApiSniper().pedir(caminho, { origem: origemDoPedidoSniper(caminho) });
   consumoSniper.total += 1;
   return corpo;
 }
@@ -2584,7 +2591,7 @@ async function cicloSniperXG() {
     const api = clienteApiSniper();
     const daRede = !api.aoVivoEmCache();
     if (daRede && !reservarCotaSniper()) return;
-    const aoVivo = await api.listarCorpoAoVivo();
+    const aoVivo = await api.listarCorpoAoVivo('sniper_live');
     if (daRede) consumoSniper.total += 1;
     if (!aoVivo) return;
     const jogos = (Array.isArray(aoVivo.response) ? aoVivo.response : []).map(jogoAoVivo).filter(Boolean);

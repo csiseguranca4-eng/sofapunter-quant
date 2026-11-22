@@ -5,7 +5,7 @@
  *   node scripts/backtest_todas_ligas.js --self-test
  *
  * Lê todos os caches locais antes de qualquer chamada. Teto desta execução:
- * 3800 requisições, parando se o saldo diário chegar a 800. A trava de 400
+ * 3800 requisições, parando se o saldo diário chegar a 800. A trava de 150
  * do robô ao vivo não encerra a auditoria enquanto o saldo seguir acima de 800.
  */
 
@@ -398,7 +398,7 @@ function criarConsulta(pedir) {
       return await pedir(caminho, { critico: true });
     } catch (erro) {
       const texto = String(erro?.message || erro);
-      if (/429|pausada até o reset|saldo abaixo de 400/i.test(texto)) {
+      if (/429|pausada até o reset|saldo abaixo de \d+/i.test(texto)) {
         estado.motivo = estado.saldo && estado.saldo.remaining <= PISO_SALDO ? 'saldo-800' : 'trava-api';
         return null;
       }

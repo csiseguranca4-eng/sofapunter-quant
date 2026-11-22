@@ -5,7 +5,7 @@
  *   node scripts/backtest_100_empatados.js --self-test
  *
  * Lê o cache local antes de qualquer chamada. Usa services/apiFootball.js
- * (piso de segurança: saldo abaixo de 400). Para ao completar 100 qualificados
+ * (piso de segurança: saldo abaixo de 150). Para ao completar 100 qualificados
  * ou quando o saldo diário fica abaixo de 450.
  */
 
@@ -328,7 +328,7 @@ function criarConsulta(pedir) {
       if (estado.saldo && estado.saldo.remaining < PISO_SALDO) estado.motivo = 'saldo-proximo-do-piso';
       return corpo;
     } catch (erro) {
-      if (/pausada até o reset|saldo abaixo de 400|429/i.test(String(erro?.message || erro))) {
+      if (/pausada até o reset|saldo abaixo de \d+|429/i.test(String(erro?.message || erro))) {
         estado.motivo = 'saldo-abaixo-de-400';
         return null;
       }
