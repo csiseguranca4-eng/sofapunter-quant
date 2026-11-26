@@ -2,7 +2,7 @@ export const METODOS_ENTRADA = [
   { id: 'A+', rotulo: 'Método A+ (1x1)', badge: 'A+' },
   { id: 'A', rotulo: 'Método A (0x0)', badge: 'A' },
   { id: 'B', rotulo: 'Método B (1T)', badge: 'B' },
-  { id: 'F', rotulo: "Método F (75'-90')", badge: 'F' },
+  { id: 'F', rotulo: 'Método F (Tiro Curto)', badge: 'F' },
   { id: 'ABAFA', rotulo: 'Abafa Final', badge: 'Abafa' },
   { id: 'MANUAL', rotulo: 'Manual (Fora de Padrão)', badge: 'Manual' }
 ];
@@ -192,17 +192,19 @@ export function montarPerformance(apostas, ranking, { periodo = 'historico', fil
     acumular(porLiga.get(nome), aposta);
   }
   const ordem = ['A+', 'A', 'B', 'F', 'ABAFA', 'MANUAL', ''];
-  if (!porMetodo.has('ABAFA')) {
-    porMetodo.set('ABAFA', {
-      id: 'ABAFA',
-      nome: rotuloMetodo('ABAFA'),
-      jogos: 0,
-      greens: 0,
-      stops: 0,
-      reds: 0,
-      apostado: 0,
-      lucro: 0
-    });
+  for (const id of ['F', 'ABAFA']) {
+    if (!porMetodo.has(id)) {
+      porMetodo.set(id, {
+        id,
+        nome: rotuloMetodo(id),
+        jogos: 0,
+        greens: 0,
+        stops: 0,
+        reds: 0,
+        apostado: 0,
+        lucro: 0
+      });
+    }
   }
   const metodos = [...porMetodo.values()]
     .map(fechar)

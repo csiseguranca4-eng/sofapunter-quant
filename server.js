@@ -353,6 +353,8 @@ async function inserirLinhaAposta(campos) {
 function metodoPlanilhaPedido(valor) {
   const texto = String(valor || '').trim().toUpperCase();
   if (texto === 'ABAFA' || texto === 'ABAFA FINAL') return 'ABAFA';
+  const semAcento = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (semAcento === 'F' || semAcento === 'METODO F' || semAcento.includes('TIRO CURTO')) return 'F';
   if (['A+', 'A', 'B', 'F', 'MANUAL'].includes(texto)) return texto;
   return '';
 }
