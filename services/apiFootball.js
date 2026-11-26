@@ -57,7 +57,9 @@ function erroTransitorio(error) {
 const CACHE_ESTATICO_MS = 12 * 60 * 60 * 1000;
 const CACHE_DIA_COMPARTILHADO_MS = 60 * 1000;
 const TTL_AO_VIVO_MS = 30000;
-const PISO_SALDO = 150;
+const PISO_SALDO = 700;
+const AMOSTRA_LIGAS_MONITORADAS = 45;
+const AMOSTRA_PADRAO = 10;
 const INTERVALO_RELATORIO_MS = 30 * 60 * 1000;
 const cacheEstatico = new Map();
 const cacheAoVivo = { em: 0, corpo: null, voo: null };
@@ -429,9 +431,15 @@ function contarSequencia(jogos, predicado) {
   return total;
 }
 
-async function obterUltimosJogos(teamId, limite = 10) {
+function limiteAmostraRecente(regiao) {
+  const nome = String(regiao || '');
+  if (nome === 'Europa' || nome === 'Brasil') return AMOSTRA_LIGAS_MONITORADAS;
+  return AMOSTRA_PADRAO;
+}
+
+async function obterUltimosJogos(teamId, limite = AMOSTRA_PADRAO) {
   const team = Number(teamId);
-  const last = Number(limite) > 0 ? Number(limite) : 10;
+  const last = Number(limite) > 0 ? Number(limite) : AMOSTRA_PADRAO;
   if (!Number.isFinite(team)) return { jogos: [], over25: null, btts: null, forma: '', sequenciaMarcando: 0, sequenciaSofrendo: 0 };
 
   const dados = await pedir(`/fixtures?team=${team}&last=${last}`, { cacheMs: CACHE_ESTATICO_MS });
@@ -733,6 +741,7 @@ module.exports = {
   obterClassificacao,
   obterH2H,
   obterUltimosJogos,
+  limiteAmostraRecente,
   obterFixtureAoVivo,
   listarFixturesAoVivo,
   listarFixturesDoDia,

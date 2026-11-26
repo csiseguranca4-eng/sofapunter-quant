@@ -14,7 +14,7 @@ import { registrarResultadoNaNuvem } from './lib/apostasSupabase.js';
 
 const require = createRequire(import.meta.url);
 const { analisarOportunidadesQuant, ancorarNoMercado, calcularOddsQuant, calibrarLambdasH2H, confrontoDeGols, deveIgnorarPartida, favoritoDoConfronto, montarMercadosAdicionais, probabilidadesPoisson } = require('./services/quantEngine.js');
-const { buscarIdEquipa, obterEstatisticasEquipa, calcularMediasConfronto, obterClassificacao, obterH2H, obterUltimosJogos, obterFixtureAoVivo, listarFixturesAoVivo, listarFixturesDoDia, relatorioCota } = require('./services/apiFootball.js');
+const { buscarIdEquipa, obterEstatisticasEquipa, calcularMediasConfronto, obterClassificacao, obterH2H, obterUltimosJogos, limiteAmostraRecente, obterFixtureAoVivo, listarFixturesAoVivo, listarFixturesDoDia, relatorioCota } = require('./services/apiFootball.js');
 const { MODELOS_GEMINI, cabecalhosGemini, calcularIndiceRitmo, gerarPromptTaticoQuant } = require('./services/tacticalEngine.js');
 
 const app = express();
@@ -142,6 +142,12 @@ function montarShadowAudit(entradas) {
   const f = doMetodo('F');
   const b = doMetodo('B');
   const u = doMetodo('U');
+  const u28 = doMetodo('U28');
+  const l = doMetodo('L');
+  const greensL = l.filter((item) => item.status === 'green').length;
+  const redsL = l.filter((item) => item.status === 'red').length;
+  const fechadasL = greensL + redsL;
+  const lucroL = l.reduce((soma, item) => soma + (item.status === 'aberta' ? 0 : Number(item.lucro) || 0), 0);
   const greensF = f.filter((item) => item.status === 'green').length;
   const redsF = f.filter((item) => item.status === 'red').length;
   const pendentesF = f.filter((item) => item.status === 'aberta').length;
@@ -183,17 +189,44 @@ function montarShadowAudit(entradas) {
         u.filter((item) => item.status === 'green' || item.status === 'red').length * 4
       )
     },
+    metodoU28: {
+      total: u28.length,
+      pendentes: u28.filter((item) => item.status === 'aberta').length,
+      greens: u28.filter((item) => item.status === 'green').length,
+      reds: u28.filter((item) => item.status === 'red').length,
+      taxaAcerto: percentualShadow(
+        u28.filter((item) => item.status === 'green').length,
+        u28.filter((item) => item.status === 'green' || item.status === 'red').length
+      ),
+      lucroVirtual: Number(u28.reduce((soma, item) => soma + (item.status === 'aberta' ? 0 : Number(item.lucro) || 0), 0).toFixed(2)),
+      roiPercentual: percentualShadow(
+        u28.reduce((soma, item) => soma + (item.status === 'aberta' ? 0 : Number(item.lucro) || 0), 0),
+        u28.filter((item) => item.status === 'green' || item.status === 'red').length * 4
+      )
+    },
+    metodoL: {
+      total: l.length,
+      pendentes: l.filter((item) => item.status === 'aberta').length,
+      greens: greensL,
+      reds: redsL,
+      taxaAcerto: percentualShadow(greensL, fechadasL),
+      lucroVirtual: Number(lucroL.toFixed(2)),
+      roiPercentual: percentualShadow(lucroL, fechadasL * 20)
+    },
     entradas: [...lista]
       .sort((a, bItem) => String(bItem?.em || '').localeCompare(String(a?.em || '')))
       .map((item) => ({
         jogo: [item?.casa, item?.fora].filter(Boolean).join(' x '),
         liga: item?.liga || '',
-        metodo: item?.metodo || '',
+        metodo: item?.metodo === 'U28' ? 'U-28' : (item?.metodo || ''),
         minutoEntrada: item?.minuto ?? null,
         placarEntrada: item?.placar || '',
         xgEntrada: item?.xg ?? null,
         chutesAlvoEntrada: item?.noAlvo ?? null,
-        odd: item?.metodo === 'U' ? (item?.odd ?? null) : null,
+        odd: item?.metodo === 'U' || item?.metodo === 'U28' || item?.metodo === 'L' ? (item?.odd ?? null) : null,
+        opcao: item?.metodo === 'L' ? (item?.opcao || null) : null,
+        favorito2x0: item?.metodo === 'L' ? item?.favorito2x0 === true : null,
+        minuto2x0: item?.metodo === 'L' ? (item?.minuto2x0 ?? null) : null,
         placarFinal: item?.placarFinal || item?.placarIntervalo || null,
         status: item?.status || 'aberta',
         lucroVirtual: item?.status === 'aberta' || item?.lucro == null ? null : Number(item.lucro),
@@ -1425,8 +1458,8 @@ async function montarContextoFootball({ ids, confrontoReal, lambda, mu, allMarke
       return null;
     }) : null,
     obterH2H(ids.idMandante, ids.idVisitante, 10).catch(() => []),
-    obterUltimosJogos(ids.idMandante, 10).catch(() => null),
-    obterUltimosJogos(ids.idVisitante, 10).catch(() => null)
+    obterUltimosJogos(ids.idMandante, limiteAmostraRecente(LIGAS_OFICIAIS.find((liga) => liga.id === Number(leagueId))?.regiao)).catch(() => null),
+    obterUltimosJogos(ids.idVisitante, limiteAmostraRecente(LIGAS_OFICIAIS.find((liga) => liga.id === Number(leagueId))?.regiao)).catch(() => null)
   ]);
 
   let ajusteH2H = null;

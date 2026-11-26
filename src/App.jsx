@@ -818,8 +818,8 @@ function DetalheQuantExtra({ quant, home, away }) {
     <div className="mt-2.5 space-y-2">
       {(ultimos?.mandante || ultimos?.visitante) && (
         <div className="text-[10px] text-gray-400 leading-relaxed">
-          {ultimos?.mandante && <div>Últimos 10 · {home}: Over 2.5 {ultimos.mandante.over25 ?? '—'}% · Ambas {ultimos.mandante.btts ?? '—'}%</div>}
-          {ultimos?.visitante && <div>Últimos 10 · {away}: Over 2.5 {ultimos.visitante.over25 ?? '—'}% · Ambas {ultimos.visitante.btts ?? '—'}%</div>}
+          {ultimos?.mandante && <div>Últimos {Array.isArray(ultimos.mandante.jogos) ? ultimos.mandante.jogos.length : 10} · {home}: Over 2.5 {ultimos.mandante.over25 ?? '—'}% · Ambas {ultimos.mandante.btts ?? '—'}%</div>}
+          {ultimos?.visitante && <div>Últimos {Array.isArray(ultimos.visitante.jogos) ? ultimos.visitante.jogos.length : 10} · {away}: Over 2.5 {ultimos.visitante.over25 ?? '—'}% · Ambas {ultimos.visitante.btts ?? '—'}%</div>}
         </div>
       )}
       <ProjecaoEstatistica stats={projecao} />
