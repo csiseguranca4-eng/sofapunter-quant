@@ -1,6 +1,6 @@
 /**
- * Monitor ao vivo de Over 1.5 e Over 2.5.
- * 1º tempo: 20, 30, 35 e 40 (±1 min). 2º tempo: 46, 48 (se o intervalo atrasar), 55, 57, 59, 61, 63 e 65.
+- Monitor ao vivo de Over 1.5 e Over 2.5.
+- 1º tempo: 20, 30, 35 e 40 (±1 min). 2º tempo: 46, 48 (se o intervalo atrasar), 55, 57, 59, 61, 63 e 65.
  */
 
 import dns from 'node:dns';
@@ -1672,7 +1672,7 @@ export function iniciarMonitorCarpina(opcoes) {
 }
 
 /**
- * Módulo Quant: Cálculo do Índice de Pressão (PI)
+- Módulo Quant: Cálculo do Índice de Pressão (PI)
  */
 function calcularIndicePressao(stats) {
   const rematesAlvo = stats.rematesAlvo || 0;
@@ -1844,7 +1844,7 @@ function aplicarFallback1win(snapshot, jogo) {
 }
 
 /**
- * Grava o minuto ao vivo na tabela match_timeline para alimentar o gráfico
+- Grava o minuto ao vivo na tabela match_timeline para alimentar o gráfico
  */
 export async function registarMinutoLive(fixtureId, minuto, dadosCasa, dadosFora) {
   const fixture = fixtureIdParaColuna(fixtureId);
@@ -1875,7 +1875,7 @@ export async function registarMinutoLive(fixtureId, minuto, dadosCasa, dadosFora
 }
 
 /**
- * Auditoria da Layback para Over 0.5 HT
+- Auditoria da Layback para Over 0.5 HT
  */
 export async function auditarLaybackOverHT(fixtureId, marketId, minuto, placar) {
   const fixture = fixtureIdParaColuna(fixtureId);
@@ -1918,8 +1918,8 @@ if (executadoDiretamente) {
 }
 
 /**
- * Sniper xG: varredura isolada da sobra da API-Football.
- * Não grava na tabela apostas e não altera o monitor principal.
+- Sniper xG: varredura isolada da sobra da API-Football.
+- Não grava na tabela apostas e não altera o monitor principal.
  */
 const alertasSniperEnviados = new Set();
 const alertasZebraEnviados = new Set();
@@ -1929,7 +1929,7 @@ const alertasMetodoFBloqueados = new Set();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
 const TETO_SNIPER_DIA = 6800;
-const LIMITE_RADAR_DIA = 45;
+const LIMITE_RADAR_DIA = 180;
 const COOLDOWN_ESTATISTICA_MS = 120000;
 const MAX_ESTATISTICAS_POR_CICLO = 45;
 const MAX_ODDS_POR_CICLO = 15;
@@ -1952,9 +1952,14 @@ function diaSniper() {
 
 function tokenDoTelegramSniper() {
   if (tokenTelegramSniper) return tokenTelegramSniper;
+  const doAmbiente = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (doAmbiente) {
+    tokenTelegramSniper = doAmbiente;
+    return tokenTelegramSniper;
+  }
   try {
     const texto = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'server.js'), 'utf8');
-    const achado = texto.match(/TELEGRAM_BOT_TOKEN\s*=\s*'([^']+)'/);
+    const achado = texto.match(/TELEGRAM_BOT_TOKEN\s*=\s*['"]([^'"]+)['"]/);
     tokenTelegramSniper = achado ? achado[1] : '';
   } catch (_) {
     tokenTelegramSniper = '';
@@ -2917,6 +2922,12 @@ function ligarRadarDia() {
   }
 }
 
+function limparRadarEncerrados(idsAoVivo) {
+  for (const id of radarExpandido.ids) {
+    if (!idsAoVivo.has(id)) radarExpandido.ids.delete(id);
+  }
+}
+
 function ligaEuropaOuBrasil(jogo) {
   if (IDS_BRASIL_RADAR.has(Number(jogo?.idLiga))) return true;
   if (ehTier1(jogo)) return true;
@@ -2986,6 +2997,7 @@ async function cicloSniperXG() {
     if (daRede) consumoSniper.total += 1;
     if (!aoVivo) return;
     const jogos = (Array.isArray(aoVivo.response) ? aoVivo.response : []).map(jogoAoVivo).filter(Boolean);
+    limparRadarEncerrados(new Set(jogos.map((jogo) => jogo.id)));
     observarPlacarLay(jogos);
     try { await acompanharShadow(jogos); } catch (erro) {
       console.warn(`[SHADOW] acompanhamento ignorado: ${erro?.message || erro}`);
