@@ -2452,7 +2452,7 @@ async function minutoUltimoGol(fixtureId) {
   }
 }
 
-async function textoMetodoF(jogo, pressao) {
+async function textoMetodoF(jogo, pressao, oddAoVivo = null) {
   const zerado = Number(jogo.golsCasa) === 0 && Number(jogo.golsFora) === 0;
   const minuto = Number(jogo.minuto);
   const banca = bancaAtualMetodoF();
@@ -2485,9 +2485,10 @@ async function textoMetodoF(jogo, pressao) {
   ];
   if (minutoGol) linhas.push(`⚽ Minuto do último gol: ${minutoGol}'`);
   if (ligaPrioritariaMetodoF(jogo)) linhas.push('Liga prioritária do backtest.');
+  const textoOdd = Number.isFinite(Number(oddAoVivo)) ? ` • Odd ref. API: ${Number(oddAoVivo).toFixed(2)}` : '';
   linhas.push(
     '',
-    zerado ? "Mercado: Over 0.5 no 0x0, entre 75' e 84'." : "Mercado: Over 2.5 no 1x1, entre 75' e 84'.",
+    zerado ? `Mercado: Over 0.5 no 0x0, entre 75' e 84'${textoOdd}.` : `Mercado: Over 2.5 no 1x1, entre 75' e 84'${textoOdd}.`,
     `💰 Stake sugerida: ${formatarBrl(stake)} (2% da banca ${formatarBrl(banca)}). Marque o método F na planilha.`,
     '',
     '🤖 Parecer técnico (IA):',
@@ -2496,11 +2497,12 @@ async function textoMetodoF(jogo, pressao) {
   return linhas.join('\n');
 }
 
-function resultadoShadowF(golsEntrada, golsCasa, golsFora, stake = STAKE_METODO_F) {
+function resultadoShadowF(golsEntrada, golsCasa, golsFora, stake = STAKE_METODO_F, odd = ODD_METODO_F) {
   const green = (Number(golsCasa) + Number(golsFora)) > Number(golsEntrada);
+  const oddUsada = Number(odd) > 1 ? Number(odd) : ODD_METODO_F;
   return {
     status: green ? 'green' : 'red',
-    lucro: green ? lucroGreenMetodoF(stake, ODD_METODO_F) : lucroRedMetodoF(stake)
+    lucro: green ? lucroGreenMetodoF(stake, oddUsada) : lucroRedMetodoF(stake)
   };
 }
 
@@ -2560,13 +2562,45 @@ function resumoShadow() {
   const greens = fechadasF.filter((item) => item.status === 'green').length;
   const reds = fechadasF.length - greens;
   const lucro = fechadasF.reduce((soma, item) => soma + Number(item.lucro || 0), 0);
-  const apostado = fechadasF.length * STAKE_METODO_F;
+  const apostado = fechadasF.reduce((soma, item) => soma + (Number(item.stake) > 0 ? Number(item.stake) : STAKE_METODO_F), 0);
   const roi = apostado ? (lucro / apostado) * 100 : 0;
   const abertasF = entradas.filter((item) => item.metodo === 'F' && item.status === 'aberta').length;
+  console.log(`[SHADOW F] ${greens} green / ${reds} red | lucro ${dinheiroShadow(lucro)} | ROI ${roi.toFixed(1)}% | abertas ${abertasF}`);
+
+  if (fechadasF.length) {
+    const porPlacar = ['0x0', '1x1'].map((pl) => {
+      const grp = fechadasF.filter((i) => String(i.placar) === pl);
+      const g = grp.filter((i) => i.status === 'green').length;
+      const r = grp.length - g;
+      const lc = grp.reduce((s, i) => s + Number(i.lucro || 0), 0);
+      const rotulo = pl === '0x0' ? '0x0 (Over 0.5)' : '1x1 (Over 2.5)';
+      return `${rotulo}: ${g}G/${r}R (${dinheiroShadow(lc)})`;
+    }).join(' | ');
+    console.log(`[SHADOW F • PLACAR] ${porPlacar}`);
+
+    const faixas = [
+      { nome: '1.80-2.19', min: 1.80, max: 2.199 },
+      { nome: '2.20-2.49', min: 2.20, max: 2.499 },
+      { nome: '2.50-2.89', min: 2.50, max: 2.899 },
+      { nome: '2.90+', min: 2.90, max: 999 }
+    ];
+    const porOdd = faixas.map((fx) => {
+      const grp = fechadasF.filter((i) => {
+        const od = Number(i.odd);
+        return Number.isFinite(od) && od >= fx.min && od <= fx.max;
+      });
+      if (!grp.length) return `${fx.nome}: 0`;
+      const g = grp.filter((i) => i.status === 'green').length;
+      const r = grp.length - g;
+      const lc = grp.reduce((s, i) => s + Number(i.lucro || 0), 0);
+      return `${fx.nome}: ${g}G/${r}R (${dinheiroShadow(lc)})`;
+    }).join(' | ');
+    console.log(`[SHADOW F • ODDS] ${porOdd}`);
+  }
+
   const fechadasB = entradas.filter((item) => item.metodo === 'B' && item.status !== 'aberta');
   const comGol = fechadasB.filter((item) => item.golIntervalo).length;
   const abertasB = entradas.filter((item) => item.metodo === 'B' && item.status === 'aberta').length;
-  console.log(`[SHADOW F] ${greens} green / ${reds} red | lucro ${dinheiroShadow(lucro)} | ROI ${roi.toFixed(1)}% | abertas ${abertasF}`);
   console.log(`[SHADOW B] ${comGol} com gol no HT / ${fechadasB.length - comGol} sem gol | abertas ${abertasB}`);
   const fechadasU = entradas.filter((item) => item.metodo === 'U' && item.status !== 'aberta');
   const greensU = fechadasU.filter((item) => item.status === 'green').length;
@@ -2591,11 +2625,40 @@ function resumoShadow() {
   console.log(`[SHADOW L] ${greensL} green / ${fechadasL.length - greensL} red | lucro ${dinheiroShadow(lucroL)} | ROI ${roiL.toFixed(1)}% | abertas ${abertasL}`);
 }
 
-async function registrarShadowF(jogo, pressao) {
+async function lerOddAoVivoMetodoF(jogo) {
+  const zerado = Number(jogo.golsCasa) === 0 && Number(jogo.golsFora) === 0;
+  const linhaAlvo = zerado ? '0.5' : '2.5';
+  try {
+    const corpo = await pedirApiSniper(`/odds/live?fixture=${jogo.id}`);
+    const oddsLista = Array.isArray(corpo?.response?.[0]?.odds) ? corpo.response[0].odds : [];
+    for (const mercado of oddsLista) {
+      const nome = String(mercado?.name || '').toLowerCase();
+      if (!nome.includes('over/under') && !nome.includes('goals')) continue;
+      if (nome.includes('1st') || nome.includes('half') || nome.includes('corner') || nome.includes('card')) continue;
+      const valores = Array.isArray(mercado?.values) ? mercado.values : [];
+      const item = valores.find((v) => (
+        String(v?.value || '').toLowerCase().includes('over')
+        && String(v?.handicap || v?.value || '').includes(linhaAlvo)
+        && !v?.suspended
+      ));
+      const odd = Number(item?.odd);
+      if (Number.isFinite(odd) && odd >= 1.40 && odd <= 6.00) {
+        return { odd: Number(odd.toFixed(2)), fonte: 'ao-vivo' };
+      }
+    }
+  } catch {
+    /* fallback para ODD_METODO_F se o feed ao vivo não tiver odd aberta */
+  }
+  return { odd: ODD_METODO_F, fonte: 'fallback' };
+}
+
+async function registrarShadowF(jogo, pressao, oddInfo = null) {
   await shadowPronto;
   if (!qualificaShadowF(jogo, pressao)) return;
   const livro = auditoriaShadow();
   if (livro.entradas.some((item) => item.metodo === 'F' && item.fixtureId === jogo.id)) return;
+  const zerado = Number(jogo.golsCasa) === 0 && Number(jogo.golsFora) === 0;
+  const leituraOdd = oddInfo || (await lerOddAoVivoMetodoF(jogo));
   livro.entradas.push({
     id: `F-${jogo.id}`,
     metodo: 'F',
@@ -2605,11 +2668,13 @@ async function registrarShadowF(jogo, pressao) {
     fora: jogo.fora,
     minuto: jogo.minuto,
     placar: `${jogo.golsCasa}x${jogo.golsFora}`,
+    mercado: zerado ? 'Over 0.5 (0x0)' : 'Over 2.5 (1x1)',
     gols: jogo.golsCasa + jogo.golsFora,
     xg: Number(Number(pressao.xgTotal).toFixed(2)),
     noAlvo: Number(pressao.chutesTotal),
     stake: STAKE_METODO_F,
-    odd: ODD_METODO_F,
+    odd: leituraOdd.odd,
+    oddFonte: leituraOdd.fonte,
     status: 'aberta',
     lucro: null,
     placarFinal: null,
@@ -2874,7 +2939,7 @@ async function acompanharShadow(jogos) {
       item.vistoDepois = true;
       if (STATUS_FIM.has(String(aoVivo.status || '').toUpperCase())) {
         const stakeF = Number(item.stake) > 0 ? Number(item.stake) : STAKE_METODO_F;
-        const resultado = resultadoShadowF(item.gols, aoVivo.golsCasa, aoVivo.golsFora, stakeF);
+        const resultado = resultadoShadowF(item.gols, aoVivo.golsCasa, aoVivo.golsFora, stakeF, item.odd);
         item.status = resultado.status;
         item.lucro = resultado.lucro;
         item.stake = stakeF;
@@ -2884,7 +2949,7 @@ async function acompanharShadow(jogos) {
       }
     } else if (item.vistoDepois && Number(item.ultimoMinuto) >= 90) {
       const stakeF = Number(item.stake) > 0 ? Number(item.stake) : STAKE_METODO_F;
-      const resultado = resultadoShadowF(item.gols, item.ultimoCasa, item.ultimoFora, stakeF);
+      const resultado = resultadoShadowF(item.gols, item.ultimoCasa, item.ultimoFora, stakeF, item.odd);
       item.status = resultado.status;
       item.lucro = resultado.lucro;
       item.stake = stakeF;
@@ -3045,22 +3110,24 @@ async function cicloSniperXG() {
         if (!corpo) break;
         const pressao = resumoPressao(corpo.response, jogo);
         if (!pressao) continue;
-        try { await registrarShadowF(jogo, pressao); } catch (erro) {
+        const qualificaF = qualificaShadowF(jogo, pressao);
+        const oddF = qualificaF ? await lerOddAoVivoMetodoF(jogo) : null;
+        try { await registrarShadowF(jogo, pressao, oddF); } catch (erro) {
           console.warn(`[SHADOW] registro F ignorado: ${erro?.message || erro}`);
         }
-        if (qualificaShadowF(jogo, pressao)) {
+        if (qualificaF) {
           if (ligaBloqueadaMetodoF(jogo)) {
             if (!alertasMetodoFBloqueados.has(jogo.id)) {
               alertasMetodoFBloqueados.add(jogo.id);
               console.log(`[MÉTODO F] bloqueado ${jogo.liga}: ${jogo.casa} x ${jogo.fora} ${jogo.minuto}'`);
             }
           } else {
-            const mensagemF = await textoMetodoF(jogo, pressao);
+            const mensagemF = await textoMetodoF(jogo, pressao, oddF?.fonte === 'ao-vivo' ? oddF.odd : null);
             await dispararAlerta(
               jogo.id,
               alertasMetodoFEnviados,
               mensagemF,
-              `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}'`
+              `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' (odd ${oddF?.odd ?? ODD_METODO_F} ${oddF?.fonte ?? 'fallback'})`
             );
           }
         }
