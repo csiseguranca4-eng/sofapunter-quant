@@ -1929,10 +1929,10 @@ const alertasMetodoFBloqueados = new Set();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
 const TETO_SNIPER_DIA = 6800;
-const LIMITE_RADAR_DIA = 180;
-const COOLDOWN_ESTATISTICA_MS = 120000;
-const MAX_ESTATISTICAS_POR_CICLO = 45;
-const MAX_ODDS_POR_CICLO = 15;
+const LIMITE_RADAR_DIA = 90;
+const COOLDOWN_ESTATISTICA_MS = 240000;
+const MAX_ESTATISTICAS_POR_CICLO = 8;
+const MAX_ODDS_POR_CICLO = 4;
 const STAKE_RADAR = 'US$ 4,00';
 const consumoSniper = { dia: '', total: 0 };
 let avisoTetoSniper = false;
@@ -2970,11 +2970,9 @@ function janelaEstatistica(jogo) {
   const zerado = casa === 0 && fora === 0;
   const umAZero = (casa === 1 && fora === 0) || (casa === 0 && fora === 1);
   const umUm = casa === 1 && fora === 1;
-  if (primeiro && minuto >= 10 && minuto <= 20 && zerado) return '10-20';
-  if (primeiro && minuto >= 25 && minuto <= 36 && (zerado || umAZero || umUm)) return '25-36';
-  if (primeiro && minuto >= 37 && minuto <= 40 && umAZero) return '37-40';
-  if (segundo && minuto >= 50 && minuto <= 60 && umAZero) return '50-60';
-  if (segundo && minuto >= 73 && casa === fora) return '73-90';
+  if (primeiro && minuto >= 24 && minuto <= 36 && (zerado || umAZero || umUm)) return '24-36';
+  if (segundo && minuto >= 55 && minuto <= 67 && (zerado || umUm)) return '55-67';
+  if (segundo && minuto >= 74 && minuto <= 84 && (zerado || umUm)) return '74-84';
   return null;
 }
 
@@ -3011,7 +3009,7 @@ async function cicloSniperXG() {
       const janela = janelaEstatistica(jogo);
       if (!janela) continue;
       if (ligaEuropaOuBrasil(jogo)) candidatosRadar.push(jogo);
-      else if (janela === '73-90' && ligaPrioritariaMetodoF(jogo)) candidatosRadar.push(jogo);
+      else if (janela === '74-84' && ligaPrioritariaMetodoF(jogo)) candidatosRadar.push(jogo);
     }
     candidatosRadar.sort((a, b) => pontuacaoPrioridadeRadar(b) - pontuacaoPrioridadeRadar(a));
     const admitidos = [];
