@@ -90,7 +90,7 @@ export default function CardAporteBlindado({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-white">
-              Simulador Rumo aos US$ 5.000
+              Simulador Rumo aos R$ 5.000
               {trajetoria.totalMeses > 0 ? ` · ${trajetoria.totalMeses} meses` : ''}
             </h3>
             <p className="text-[11px] text-slate-400 mt-1">Juros de +8% ao mês a partir da banca atual.</p>
@@ -101,21 +101,21 @@ export default function CardAporteBlindado({
               onClick={() => setComAporte(true)}
               className={`min-h-[42px] px-3 text-xs font-bold ${comAporte ? 'bg-emerald-400 text-slate-950' : 'bg-slate-900 text-slate-300'}`}
             >
-              Com Aporte (+US$ {APORTE_PROTOCOLO}/mês)
+              Com Aporte (+R$ {APORTE_PROTOCOLO}/mês)
             </button>
             <button
               type="button"
               onClick={() => setComAporte(false)}
               className={`min-h-[42px] px-3 text-xs font-bold ${comAporte ? 'bg-slate-900 text-slate-300' : 'bg-sky-400 text-slate-950'}`}
             >
-              Sem Aporte (US$ 0/mês)
+              Sem Aporte (R$ 0/mês)
             </button>
           </div>
         </div>
         {trajetoria.totalMeses == null ? (
           <p className="text-xs text-slate-400 mt-3">Sem banca positiva para projetar.</p>
         ) : trajetoria.totalMeses === 0 ? (
-          <p className="text-xs text-emerald-300 mt-3">A banca já passou de US$ 5.000.</p>
+          <p className="text-xs text-emerald-300 mt-3">A banca já passou de R$ 5.000.</p>
         ) : (
           <div className="overflow-x-auto mt-3">
             <table className="w-full min-w-[520px] text-left text-xs">

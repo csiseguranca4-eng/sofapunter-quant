@@ -130,7 +130,7 @@ export function auditarLucro(apostas) {
 function dinheiro(valor) {
   const numero = Number(valor) || 0;
   const sinal = numero > 0 ? '+' : numero < 0 ? '-' : '';
-  return `${sinal}US$ ${Math.abs(numero).toFixed(2)}`;
+  return `${sinal}R$ ${Math.abs(numero).toFixed(2)}`;
 }
 
 function percentual(valor) {

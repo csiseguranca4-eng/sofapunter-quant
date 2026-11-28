@@ -10,6 +10,12 @@ import { aceitarPartidaReal, codigoDuplaChance, fetch1WinMatchOdds } from './1wi
 import { apostaSemApi, garantirFixtureId, iniciarMonitorCarpina, marcarSemApi, sombrasEmMemoria } from './liveMonitor.js';
 import { supabase, TABELA_APOSTAS } from './lib/supabase.js';
 import { ehSentinelaShadow, lerEntradasShadow, mesclarEntradas, semAmostraAntigaU } from './lib/shadowLab.js';
+import {
+  STAKE_METODO_F,
+  calcularStreaksMetodoF,
+  filtrarEntradasFaseBrlMetodoF,
+  apostaPlanilhaNaFase
+} from './lib/faseQuantBrl.js';
 import { registrarResultadoNaNuvem } from './lib/apostasSupabase.js';
 
 const require = createRequire(import.meta.url);
@@ -35,7 +41,7 @@ const DB_FILE = path.resolve('./bets_database.json');
 
 // Garante que o arquivo existe
 if (!fs.existsSync(DB_FILE)) {
-  fs.writeFileSync(DB_FILE, JSON.stringify({ bets: [], bankroll: 335 }, null, 2));
+  fs.writeFileSync(DB_FILE, JSON.stringify({ bets: [], bankroll: 100 }, null, 2));
 }
 
 // CHAVE GOOGLE AI STUDIO (GEMINI)
@@ -137,9 +143,10 @@ function percentualShadow(parte, total) {
 }
 
 function montarShadowAudit(entradas) {
-  const lista = Array.isArray(entradas) ? entradas : [];
+  const lista = filtrarEntradasFaseBrlMetodoF(Array.isArray(entradas) ? entradas : []);
   const doMetodo = (metodo) => lista.filter((item) => item?.metodo === metodo);
   const f = doMetodo('F');
+  const streaksF = calcularStreaksMetodoF(lista);
   const b = doMetodo('B');
   const u = doMetodo('U');
   const u28 = doMetodo('U28');
@@ -165,7 +172,9 @@ function montarShadowAudit(entradas) {
       reds: redsF,
       taxaAcerto: percentualShadow(greensF, fechadasF),
       lucroVirtual: Number(lucroF.toFixed(2)),
-      roiPercentual: percentualShadow(lucroF, fechadasF * 4)
+      roiPercentual: percentualShadow(lucroF, fechadasF * STAKE_METODO_F),
+      maxSequenciaGreen: streaksF.maxSequenciaGreen,
+      maxSequenciaRed: streaksF.maxSequenciaRed
     },
     metodoB: {
       total: b.length,
@@ -535,14 +544,14 @@ async function apostasDaNuvem() {
       console.warn(`[planilha] ${tabela}: ${erro?.message || erro}`);
     }
   }
-  return linhas.map(linhaParaPlanilha).filter(Boolean);
+  return linhas.map(linhaParaPlanilha).filter(Boolean).filter(apostaPlanilhaNaFase);
 }
 
 app.get(comESemApi('/api/saved-data'), async (req, res) => {
-  let arquivo = { bets: [], bankroll: 335 };
+  let arquivo = { bets: [], bankroll: 100 };
   try {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
-    arquivo = JSON.parse(raw || '{"bets":[],"bankroll":335}');
+    arquivo = JSON.parse(raw || '{"bets":[],"bankroll":100}');
   } catch (_) { /* o livro em disco pode ainda não existir */ }
   const locais = Array.isArray(arquivo.bets) ? arquivo.bets : [];
   let nuvem = [];
@@ -590,7 +599,7 @@ app.get(comESemApi('/api/saved-data'), async (req, res) => {
     ? locais.filter((aposta) => !vistas.has(`${chavePlanilha(aposta)}|${statusPlanilha(aposta)}`))
     : locais;
   const bets = [...daTabela, ...soNoArquivo].sort(ordenarPlanilha);
-  res.json({ success: true, bets, bankroll: arquivo.bankroll || 335 });
+  res.json({ success: true, bets, bankroll: arquivo.bankroll || 100 });
 });
 
 app.post(comESemApi('/api/apostas/registrar'), async (req, res) => {
@@ -614,7 +623,7 @@ app.post(comESemApi('/api/apostas/marcar'), async (req, res) => {
 app.post(comESemApi('/api/save-data'), (req, res) => {
   try {
     const { bets, bankroll } = req.body;
-    fs.writeFileSync(DB_FILE, JSON.stringify({ bets: bets || [], bankroll: bankroll || 335 }, null, 2));
+    fs.writeFileSync(DB_FILE, JSON.stringify({ bets: bets || [], bankroll: bankroll || 100 }, null, 2));
     res.json({ success: true });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });

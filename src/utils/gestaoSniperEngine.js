@@ -3,7 +3,7 @@ const APORTE_MENSAL = 22;
 const TAXA_MENSAL = 0.08;
 const LIMITE_CLIQUES = 30;
 const MARCOS = [1, 6, 12, 24, 32, 36, 48, 55];
-export const DATA_INICIO_CICLO_OFICIAL = '2026-11-15';
+export const DATA_INICIO_CICLO_OFICIAL = '2026-11-28';
 
 export const MODOS_ENTRADA = {
   SNIPER_2T: {
@@ -46,9 +46,9 @@ export function avisoStop(modoId, stake) {
   const modo = modoEntrada(modoId);
   const risco = (Math.round((Number(stake) || 0) * 0.5 * 100) / 100).toFixed(2).replace('.', ',');
   if (modo.id === 'TATICO_1T') {
-    return `Cashout obrigatório no intervalo 45' — não voltar no 2T (Risco est. -US$ ${risco})`;
+    return `Cashout obrigatório no intervalo 45' — não voltar no 2T (Risco est. -R$ ${risco})`;
   }
-  return `Stop obrigatório aos 80' (Risco est. -US$ ${risco})`;
+  return `Stop obrigatório aos 80' (Risco est. -R$ ${risco})`;
 }
 
 export function cabeModo(cliquesUsados, modoId) {
@@ -97,10 +97,8 @@ function arredondar(valor) {
 export function calcularProtocoloMensal(bancaInicialMes) {
   const banca = Number(bancaInicialMes);
   const base = Number.isFinite(banca) && banca > 0 ? banca : 0;
-  const stakeCongelada = base > 0
-    ? Math.max(4, Number((base * 0.02).toFixed(2)))
-    : 0;
-  const regraDoisPorCento = base >= 200;
+  const stakeCongelada = base > 0 ? Number((base * 0.02).toFixed(2)) : 0;
+  const regraDoisPorCento = base >= 100;
   const percentual = regraDoisPorCento || !(base > 0) ? 0.02 : stakeCongelada / base;
   const riscoRealCorte80 = arredondar(stakeCongelada / 2);
   const riscoRealPctBanca = base > 0 ? arredondar((riscoRealCorte80 / base) * 100) : 0;

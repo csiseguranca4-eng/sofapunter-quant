@@ -18,7 +18,7 @@ const FILTROS = [
 function dinheiro(valor) {
   const n = Number(valor) || 0;
   const sinal = n > 0 ? '+' : n < 0 ? '-' : '';
-  return `${sinal}US$ ${Math.abs(n).toFixed(2).replace('.', ',')}`;
+  return `${sinal}R$ ${Math.abs(n).toFixed(2).replace('.', ',')}`;
 }
 
 function percentual(valor) {
@@ -112,7 +112,7 @@ export default function PerformanceLigas({ apostas }) {
                     <td className="py-2.5 pr-3 text-right text-yellow-300">{linha.stops}</td>
                     <td className="py-2.5 pr-3 text-right text-red-300">{linha.reds}</td>
                     <td className="py-2.5 pr-3 text-right">{linha.taxaAcerto == null ? '—' : `${linha.taxaAcerto.toFixed(1).replace('.', ',')}%`}</td>
-                    <td className="py-2.5 pr-3 text-right">US$ {linha.apostado.toFixed(2).replace('.', ',')}</td>
+                    <td className="py-2.5 pr-3 text-right">R$ {linha.apostado.toFixed(2).replace('.', ',')}</td>
                     <td className={`py-2.5 pr-3 text-right font-semibold ${classeRoi(linha.lucro)}`}>{dinheiro(linha.lucro)}</td>
                     <td className={`py-2.5 text-right font-semibold ${classeRoi(linha.roiReal)}`}>{percentual(linha.roiReal)}</td>
                   </tr>

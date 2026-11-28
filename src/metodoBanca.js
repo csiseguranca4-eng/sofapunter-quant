@@ -1,10 +1,12 @@
 import { calcularProtocoloMensal } from './utils/gestaoSniperEngine.js';
 
-export const BANCA_OPERACIONAL = 52.79;
-export const CORTE_BANCA_MS = Date.parse('2026-11-21T23:42:00.000Z');
-export const STAKE_PADRAO = 4;
-export const INICIO_METODO = '2026-11-14';
-export const CORTE_REGISTRO_MS = Date.parse('2026-11-14T15:00:00.000Z');
+export const BANCA_OPERACIONAL = 100;
+/** Alternativa rápida: 300 → stake 2% = R$ 6,00 */
+export const BANCA_ALTERNATIVA = 300;
+export const CORTE_BANCA_MS = Date.parse('2026-11-28T03:00:00.000Z');
+export const STAKE_PADRAO = 2;
+export const INICIO_METODO = '2026-11-28';
+export const CORTE_REGISTRO_MS = Date.parse('2026-11-28T03:00:00.000Z');
 export const STOP_LOSS_DIARIO = -15;
 export const LIMITE_ENTRADAS_MIN = 3;
 export const LIMITE_ENTRADAS_MAX = 4;
@@ -52,9 +54,9 @@ export function faseAtual(saldoCdb) {
 export function reais(valor, comSinal = false) {
   const numero = Number(valor) || 0;
   const absoluto = Math.abs(numero).toFixed(2).replace('.', ',');
-  if (!comSinal) return `${numero < 0 ? '-' : ''}US$ ${absoluto}`;
+  if (!comSinal) return `${numero < 0 ? '-' : ''}R$ ${absoluto}`;
   const sinal = numero > 0 ? '+' : numero < 0 ? '-' : '';
-  return `${sinal}US$ ${absoluto}`;
+  return `${sinal}R$ ${absoluto}`;
 }
 
 export function textoResultadoStake(lucro, stake) {
