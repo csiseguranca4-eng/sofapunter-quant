@@ -32,14 +32,12 @@ export function modoEntrada(id) {
   return MODOS_ENTRADA[id] || MODOS_ENTRADA.SNIPER_2T;
 }
 
-export function isentoDaTravaAntiTilt(entrada) {
-  const metodo = typeof entrada === 'string' ? entrada : entrada?.metodo;
-  return String(metodo || '').trim().toUpperCase() === 'F';
+export function isentoDaTravaAntiTilt() {
+  return true;
 }
 
-export function pesoClique(entrada) {
-  if (isentoDaTravaAntiTilt(entrada)) return 0;
-  return modoEntrada(entrada?.modo || entrada?.modoProtocolo).cliques;
+export function pesoClique() {
+  return 0;
 }
 
 export function formatarCota(valor) {
@@ -57,9 +55,8 @@ export function avisoStop(modoId, stake) {
   return `Stop obrigatório aos 80' (Risco est. -R$ ${risco})`;
 }
 
-export function cabeModo(cliquesUsados, modoId) {
-  const usados = Math.round((Number(cliquesUsados) || 0) * 10);
-  return usados + Math.round(modoEntrada(modoId).cliques * 10) <= LIMITE_CLIQUES * 10;
+export function cabeModo() {
+  return true;
 }
 
 export function lerModosProtocolo() {
@@ -143,7 +140,7 @@ export function avaliarStatusMensal({
     metaBatida,
     podeAportar: metaBatida && aporteJaRealizadoNoMes !== true,
     cliquesRestantes: restantes,
-    bloqueadoPorCliques: usados >= LIMITE_CLIQUES,
+    bloqueadoPorCliques: false,
     textoCliques: `Cliques no Mês: ${formatarCota(usados)} / ${LIMITE_CLIQUES} (${formatarCota(restantes)} restantes)`
   };
 }

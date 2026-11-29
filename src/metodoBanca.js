@@ -7,9 +7,6 @@ export const CORTE_BANCA_MS = Date.parse('2026-11-28T03:00:00.000Z');
 export const STAKE_PADRAO = 2;
 export const INICIO_METODO = '2026-11-28';
 export const CORTE_REGISTRO_MS = Date.parse('2026-11-28T03:00:00.000Z');
-export const STOP_LOSS_DIARIO = -15;
-export const LIMITE_ENTRADAS_MIN = 3;
-export const LIMITE_ENTRADAS_MAX = 4;
 
 export const FASES_CDB = [
   { fase: 1, banca: 69.16, stake: 4, meta: 34.58 },
@@ -86,7 +83,6 @@ export function agruparDias(linhas, monthKey) {
   return mapa;
 }
 
-export const LIMITE_CLIQUES_MES = 30;
 export const APORTE_PROTOCOLO = 22;
 export const META_PROTOCOLO = 5000;
 const CHAVE_APORTES = 'sp_protocolo_aportes';
@@ -156,6 +152,6 @@ export function resumoDoDia(linhas, dia) {
   return {
     entradas: doDia.length,
     lucro: Math.round(lucro * 100) / 100,
-    stop: lucro <= STOP_LOSS_DIARIO
+    stop: false
   };
 }

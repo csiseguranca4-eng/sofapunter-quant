@@ -1,25 +1,22 @@
 import { useMemo, useState } from 'react';
 import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, reais } from './metodoBanca.js';
-import { avaliarStatusMensal, calcularProtocoloMensal, formatarCota, simularTrajetoria5k } from './utils/gestaoSniperEngine.js';
+import { avaliarStatusMensal, simularTrajetoria5k } from './utils/gestaoSniperEngine.js';
 
 export default function CardAporteBlindado({
   mes = '',
   bancaInicialMes = BANCA_OPERACIONAL,
   bancaAtual = BANCA_OPERACIONAL,
   lucroMes = null,
-  cliquesUsados = 0,
   aportes = [],
   onRegistrarAporte
 }) {
   const [comAporte, setComAporte] = useState(true);
   const inicial = Number(bancaInicialMes) || 0;
   const lucro = Number.isFinite(Number(lucroMes)) ? Number(lucroMes) : (Number(bancaAtual) || 0) - inicial;
-  const protocolo = calcularProtocoloMensal(inicial);
   const jaRegistrado = aportes.some((item) => item.mes === mes);
   const status = avaliarStatusMensal({
     bancaInicialMes: inicial,
     bancaAtual: inicial + lucro,
-    cliquesUsados,
     aporteJaRealizadoNoMes: jaRegistrado
   });
   const trajetoria = useMemo(
@@ -32,7 +29,6 @@ export default function CardAporteBlindado({
 
   return (
     <section className="space-y-3">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
           <h3 className="text-sm font-bold text-white">Aporte Condicionado (CDB Liquidez Diária Inter)</h3>
           <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
@@ -57,34 +53,6 @@ export default function CardAporteBlindado({
           </button>
           {jaRegistrado ? <p className="text-[11px] text-emerald-300 mt-2">Aporte de {reais(APORTE_PROTOCOLO)} já somado à banca neste mês.</p> : null}
         </article>
-
-        <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-          <h3 className="text-sm font-bold text-white">Trava Anti-Tilt & Risco Real</h3>
-          <div className="grid grid-cols-3 gap-2 mt-3">
-            <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-2">
-              <div className="text-[10px] text-slate-400">Cliques</div>
-              <div className={`text-sm font-bold ${status.bloqueadoPorCliques ? 'text-rose-300' : 'text-white'}`}>{formatarCota(cliquesUsados)} / 30</div>
-              <div className="text-[10px] text-slate-400">{formatarCota(status.cliquesRestantes)} restantes</div>
-            </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-2">
-              <div className="text-[10px] text-slate-400">Stake congelada</div>
-              <div className="text-sm font-bold text-emerald-300">{reais(protocolo.stakeCongelada)}</div>
-              <div className="text-[10px] text-slate-400">{protocolo.legenda}</div>
-            </div>
-            <div className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-2">
-              <div className="text-[10px] text-slate-400">Corte aos 80'</div>
-              <div className="text-sm font-bold text-amber-300">-{reais(protocolo.riscoRealCorte80)}</div>
-              <div className="text-[10px] text-slate-400">Meia stake</div>
-            </div>
-          </div>
-          <p className="text-[11px] text-slate-300 mt-3 leading-relaxed">
-            55'–67' • xG &gt;= 1.50 • Odd 1.50–1.70 • Stop 80'
-          </p>
-          <p className="text-[10px] text-slate-400 mt-1">
-            Risco real no corte: {protocolo.riscoRealPctBanca.toFixed(1).replace('.', ',')}% da banca do dia 1º.
-          </p>
-        </article>
-      </div>
 
       <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

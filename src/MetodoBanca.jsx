@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import CardAporteBlindado from './CardAporteBlindado.jsx';
-import { BANCA_OPERACIONAL, STOP_LOSS_DIARIO, agruparDias, reais, resumoDoDia, textoResultadoStake } from './metodoBanca.js';
-import { contarCliquesMes } from './utils/gestaoSniperEngine.js';
+import { BANCA_OPERACIONAL, agruparDias, reais, resumoDoDia, textoResultadoStake } from './metodoBanca.js';
 
 const SEMANA = ['S', 'T', 'Q', 'Q', 'S', 'S', 'D'];
 
@@ -51,7 +50,6 @@ export function CalendarioMes({ linhas, hoje, dataSelecionada, onSelectDate }) {
           const info = dias.get(iso);
           const positivo = info && info.fechadas > 0 && info.lucro > 0;
           const negativo = info && info.fechadas > 0 && info.lucro < 0;
-          const stop = info && info.lucro <= STOP_LOSS_DIARIO;
           const selecionado = dataSelecionada === iso;
           const tom = positivo
             ? 'border-[#00c853]/70 bg-[#00c853]/10 text-[#00c853]'
@@ -63,14 +61,13 @@ export function CalendarioMes({ linhas, hoje, dataSelecionada, onSelectDate }) {
               key={iso}
               type="button"
               onClick={() => onSelectDate(iso)}
-              className={`min-h-[52px] rounded-lg border px-0.5 py-1 text-left ${tom} ${selecionado ? 'ring-2 ring-white/70' : ''} ${stop ? 'ring-2 ring-red-400' : ''}`}
+              className={`min-h-[52px] rounded-lg border px-0.5 py-1 text-left ${tom} ${selecionado ? 'ring-2 ring-white/70' : ''}`}
             >
               <div className="text-[11px] font-bold leading-none">{dia}</div>
               {info ? (
                 <>
                   <div className="text-[9px] leading-tight mt-1">{info.entradas} ent.</div>
                   <div className="text-[9px] leading-tight font-semibold">{reais(info.lucro, true)}</div>
-                  {stop ? <div className="text-[8px] font-bold text-red-200 leading-tight">Stop -R$ 15</div> : null}
                 </>
               ) : null}
             </button>
@@ -84,7 +81,6 @@ export function CalendarioMes({ linhas, hoje, dataSelecionada, onSelectDate }) {
 function leituraDoMes(linhas, hoje) {
   const mes = String(hoje || '').slice(0, 7);
   const lucros = new Map();
-  const cliquesUsados = contarCliquesMes(linhas, mes);
   (Array.isArray(linhas) ? linhas : []).forEach((linha) => {
     const chave = String(linha?.date || '').slice(0, 7);
     const status = String(linha?.status || '').toUpperCase();
@@ -98,8 +94,7 @@ function leituraDoMes(linhas, hoje) {
   const lucroMes = Math.round((lucros.get(mes) || 0) * 100) / 100;
   return {
     bancaInicialMes,
-    bancaAtual: Math.round((bancaInicialMes + lucroMes) * 100) / 100,
-    cliquesUsados
+    bancaAtual: Math.round((bancaInicialMes + lucroMes) * 100) / 100
   };
 }
 
@@ -107,7 +102,6 @@ export function PainelMetodo({ linhas, hoje, protocolo, onRegistrarAporte }) {
   const aporte = useMemo(() => leituraDoMes(linhas, hoje), [linhas, hoje]);
   const leitura = protocolo || aporte;
   const hojeResumo = resumoDoDia(linhas, hoje);
-  const acimaDoLimite = hojeResumo.entradas > 4;
 
   return (
     <div className="space-y-3">
@@ -116,32 +110,19 @@ export function PainelMetodo({ linhas, hoje, protocolo, onRegistrarAporte }) {
         bancaInicialMes={leitura.bancaInicialMes}
         bancaAtual={leitura.bancaAtual}
         lucroMes={leitura.lucroMes}
-        fase={leitura.fase}
-        stakeCongelada={leitura.stake}
-        risco80={leitura.risco80}
-        cliquesUsados={leitura.cliquesUsados}
-        limiteCliques={leitura.limiteCliques || 30}
         aportes={leitura.aportes || []}
         onRegistrarAporte={onRegistrarAporte}
       />
       <section className="bg-[#161b22] border border-gray-800 rounded-xl p-4">
         <h3 className="text-sm font-bold text-white">Status do dia</h3>
-        <p className="text-[11px] text-gray-400 mt-1">Limite recomendado: 3 a 4 entradas. Stop diário: {reais(STOP_LOSS_DIARIO)}.</p>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
           <div className="bg-[#0d1117] rounded-lg px-3 py-2">
             <div className="text-[10px] text-gray-400">Entradas hoje</div>
-            <div className={`text-lg font-bold ${acimaDoLimite ? 'text-red-400' : 'text-white'}`}>{hojeResumo.entradas}</div>
-            <div className="text-[10px] text-gray-500">{acimaDoLimite ? 'Acima de 4 entradas' : 'Recomendado: 3 a 4'}</div>
+            <div className="text-lg font-bold text-white">{hojeResumo.entradas}</div>
           </div>
           <div className="bg-[#0d1117] rounded-lg px-3 py-2">
             <div className="text-[10px] text-gray-400">Resultado do dia</div>
             <div className={`text-lg font-bold ${hojeResumo.lucro >= 0 ? 'text-[#00c853]' : 'text-red-400'}`}>{reais(hojeResumo.lucro, true)}</div>
-          </div>
-          <div className={`rounded-lg px-3 py-2 ${hojeResumo.stop ? 'bg-red-500/15 border border-red-500/50' : 'bg-[#0d1117]'}`}>
-            <div className="text-[10px] text-gray-400">Stop diário</div>
-            <div className={`text-sm font-bold ${hojeResumo.stop ? 'text-red-300' : 'text-[#00c853]'}`}>
-              {hojeResumo.stop ? 'Atingido: encerrar o dia' : 'Livre'}
-            </div>
           </div>
         </div>
       </section>

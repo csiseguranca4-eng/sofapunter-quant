@@ -10,8 +10,8 @@ import { badgeMetodo, casarLigaRanking, classeBadgeMetodo, metodoSeguro, normali
 import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
 import AuditoriaRoi from './AuditoriaRoi.jsx';
-import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, cabeModo, calcularProtocoloMensal, contarCliquesMes, gravarModoProtocolo, isentoDaTravaAntiTilt, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
-import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, LIMITE_CLIQUES_MES, STAKE_PADRAO, lerAportes, registrarAporteProtocolo } from './metodoBanca.js';
+import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, calcularProtocoloMensal, gravarModoProtocolo, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
+import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, STAKE_PADRAO, lerAportes, registrarAporteProtocolo } from './metodoBanca.js';
 
 function nomesIguais(a, b) {
   const limpar = (valor) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1044,7 +1044,7 @@ export default function App() {
 
   const [aportes, setAportes] = useState(lerAportes);
   const [modosProtocolo, setModosProtocolo] = useState(lerModosProtocolo);
-  const protocoloRef = useRef({ stake: STAKE_PADRAO, fase: 1, teto: false });
+  const protocoloRef = useRef({ stake: STAKE_PADRAO, fase: 1 });
   const [vistaPlanilha, setVistaPlanilha] = useState('entradas');
   const [calendarioAberto, setCalendarioAberto] = useState(false);
   const recommendedStake = STAKE_PADRAO;
@@ -1570,13 +1570,11 @@ export default function App() {
 
   const abrirEntradaManual = () => {
     const stake = Number(protocoloRef.current.stake) || STAKE_PADRAO;
-    const teto = protocoloRef.current.teto;
-    const modo = !teto && protocoloRef.current.restantes < 1 ? 'TATICO_1T' : 'SNIPER_2T';
     setEntradaManual({
       ...entradaManualVazia(),
       stake: stake.toFixed(2),
-      modo,
-      metodo: teto ? 'F' : 'MANUAL'
+      modo: 'SNIPER_2T',
+      metodo: 'MANUAL'
     });
     setEntradaManualAberta(true);
   };
@@ -1598,10 +1596,6 @@ export default function App() {
     }
     const modo = modoEntrada(entradaManual.modo);
     const metodoSalvo = normalizarMetodo(entradaManual.metodo) || 'MANUAL';
-    if (!isentoDaTravaAntiTilt(metodoSalvo) && (protocoloRef.current.teto || !cabeModo(protocoloRef.current.usados, modo.id))) {
-      setEntradaManual((atual) => ({ ...atual, erro: 'Limite mensal de 30 entradas atingido. O Método F continua liberado.' }));
-      return;
-    }
     const stakeTravada = Number(protocoloRef.current.stake) || stake;
     if (!(stakeTravada > 0)) {
       setEntradaManual((atual) => ({ ...atual, erro: 'Informe a stake em R$.' }));
@@ -2093,14 +2087,12 @@ export default function App() {
     };
   }, [sheetBets, currentMonthKey, aportes]);
 
-  const cliquesOperacao = contarCliquesMes(linhasFinanceiras, currentMonthKey);
   const bancaInicialMes = monthLedger.months[currentMonthKey]?.initial ?? BANCA_OPERACIONAL;
   const lucroMes = monthLedger.months[currentMonthKey]?.profit || 0;
   const regraStake = calcularProtocoloMensal(bancaInicialMes);
   const statusMes = avaliarStatusMensal({
     bancaInicialMes,
     bancaAtual: bancaInicialMes + lucroMes,
-    cliquesUsados: cliquesOperacao,
     aporteJaRealizadoNoMes: aportes.some((item) => item.mes === currentMonthKey)
   });
   const protocoloMes = {
@@ -2113,8 +2105,6 @@ export default function App() {
     stake: regraStake.stakeCongelada,
     risco80: regraStake.riscoRealCorte80,
     riscoRealPctBanca: regraStake.riscoRealPctBanca,
-    cliquesUsados: cliquesOperacao,
-    limiteCliques: LIMITE_CLIQUES_MES,
     aportes,
     statusMes
   };
@@ -2122,10 +2112,7 @@ export default function App() {
     stake: regraStake.stakeCongelada,
     fase: regraStake.fase,
     percentual: regraStake.percentual,
-    legenda: regraStake.legenda,
-    usados: cliquesOperacao,
-    restantes: statusMes.cliquesRestantes,
-    teto: statusMes.bloqueadoPorCliques
+    legenda: regraStake.legenda
   };
   const registrarAporteInter = () => {
     if (!statusMes.podeAportar) return;
@@ -2936,10 +2923,6 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mb-3 rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 text-sm font-bold text-white">
-              {statusMes.textoCliques}
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-4">
               <button
                 type="button"
@@ -2980,13 +2963,8 @@ export default function App() {
               onClick={abrirEntradaManual}
               className="mb-3 min-h-[42px] w-full sm:w-auto px-3 py-2 rounded-lg text-sm font-bold whitespace-normal text-left sm:text-center bg-[#00c853] text-black"
             >
-              {protocoloRef.current.teto
-                ? '+ Registrar Método F (liberado da trava)'
-                : '+ Registrar Entrada Manual (Ao Vivo)'}
+              + Registrar Entrada Manual (Ao Vivo)
             </button>
-            {protocoloRef.current.teto ? (
-              <p className="mb-3 text-[11px] text-violet-200">Limite de 30 cliques atingido. O Método F continua liberado e não consome cliques.</p>
-            ) : null}
             {entradaManualAberta && (
               <form onSubmit={salvarEntradaManual} className="mb-4 bg-[#161b22] border border-gray-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -3021,25 +2999,19 @@ export default function App() {
                     onChange={(valor) => setEntradaManual((atual) => ({
                       ...atual,
                       metodo: valor,
-                      erro: isentoDaTravaAntiTilt(valor) ? '' : atual.erro
+                      erro: ''
                     }))}
                   />
                 </label>
-                {isentoDaTravaAntiTilt(entradaManual.metodo) ? (
-                  <p className="text-[11px] text-violet-200">Método F não consome cliques e não é bloqueado pela trava.</p>
-                ) : null}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {Object.values(MODOS_ENTRADA).map((item) => {
-                    const metodoF = isentoDaTravaAntiTilt(entradaManual.metodo);
-                    const cabe = metodoF || cabeModo(protocoloRef.current.usados, item.id);
                     const ativo = entradaManual.modo === item.id;
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        disabled={!cabe}
                         onClick={() => setEntradaManual((atual) => ({ ...atual, modo: item.id, erro: '' }))}
-                        className={`min-h-[42px] rounded-lg px-3 py-2 text-xs font-bold text-left ${ativo ? 'bg-emerald-400 text-slate-950' : 'bg-[#0d1117] text-gray-300 border border-gray-700'} disabled:opacity-40 disabled:cursor-not-allowed`}
+                        className={`min-h-[42px] rounded-lg px-3 py-2 text-xs font-bold text-left ${ativo ? 'bg-emerald-400 text-slate-950' : 'bg-[#0d1117] text-gray-300 border border-gray-700'}`}
                       >
                         {item.nome}
                       </button>
@@ -3118,7 +3090,7 @@ export default function App() {
                 {entradaManual.erro ? <p className="text-xs text-red-400">{entradaManual.erro}</p> : null}
                 <button
                   type="submit"
-                  disabled={entradaManual.salvando || (!isentoDaTravaAntiTilt(entradaManual.metodo) && (protocoloRef.current.teto || !cabeModo(protocoloRef.current.usados, entradaManual.modo)))}
+                  disabled={entradaManual.salvando}
                   className="min-h-[42px] w-full rounded-lg bg-[#00c853] text-black text-sm font-bold disabled:opacity-60"
                 >
                   {entradaManual.salvando ? 'Salvando...' : 'Salvar na planilha'}
