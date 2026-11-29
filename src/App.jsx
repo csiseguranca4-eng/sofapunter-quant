@@ -10,7 +10,7 @@ import { badgeMetodo, casarLigaRanking, classeBadgeMetodo, metodoSeguro, normali
 import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
 import AuditoriaRoi from './AuditoriaRoi.jsx';
-import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, cabeModo, calcularProtocoloMensal, contarCliquesMes, gravarModoProtocolo, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
+import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, cabeModo, calcularProtocoloMensal, contarCliquesMes, gravarModoProtocolo, isentoDaTravaAntiTilt, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
 import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, LIMITE_CLIQUES_MES, STAKE_PADRAO, lerAportes, registrarAporteProtocolo } from './metodoBanca.js';
 
 function nomesIguais(a, b) {
@@ -1569,10 +1569,15 @@ export default function App() {
   };
 
   const abrirEntradaManual = () => {
-    if (protocoloRef.current.teto) return;
     const stake = Number(protocoloRef.current.stake) || STAKE_PADRAO;
-    const modo = protocoloRef.current.restantes < 1 ? 'TATICO_1T' : 'SNIPER_2T';
-    setEntradaManual({ ...entradaManualVazia(), stake: stake.toFixed(2), modo });
+    const teto = protocoloRef.current.teto;
+    const modo = !teto && protocoloRef.current.restantes < 1 ? 'TATICO_1T' : 'SNIPER_2T';
+    setEntradaManual({
+      ...entradaManualVazia(),
+      stake: stake.toFixed(2),
+      modo,
+      metodo: teto ? 'F' : 'MANUAL'
+    });
     setEntradaManualAberta(true);
   };
 
@@ -1592,8 +1597,9 @@ export default function App() {
       return;
     }
     const modo = modoEntrada(entradaManual.modo);
-    if (protocoloRef.current.teto || !cabeModo(protocoloRef.current.usados, modo.id)) {
-      setEntradaManual((atual) => ({ ...atual, erro: 'Limite mensal de 30 entradas atingido' }));
+    const metodoSalvo = normalizarMetodo(entradaManual.metodo) || 'MANUAL';
+    if (!isentoDaTravaAntiTilt(metodoSalvo) && (protocoloRef.current.teto || !cabeModo(protocoloRef.current.usados, modo.id))) {
+      setEntradaManual((atual) => ({ ...atual, erro: 'Limite mensal de 30 entradas atingido. O Método F continua liberado.' }));
       return;
     }
     const stakeTravada = Number(protocoloRef.current.stake) || stake;
@@ -1616,7 +1622,7 @@ export default function App() {
       id: `bet_${Date.now()}${Math.random().toString(36).substring(2, 5)}`,
       match: jogo.replace(/\s+vs\.?\s+/gi, ' x '),
       league: casarLigaRanking(entradaManual.liga, LIGAS_RANKING),
-      metodo: normalizarMetodo(entradaManual.metodo) || 'MANUAL',
+      metodo: metodoSalvo,
       market: mercado,
       marketType: categoriaMercado(mercado) || 'Outro',
       odd: Number(odd.toFixed(2)),
@@ -2020,6 +2026,7 @@ export default function App() {
     status: String(aposta.status || '').toUpperCase(),
     lucro: entryNetProfit(aposta),
     stake: Number(aposta.stake) || 0,
+    metodo: normalizarMetodo(aposta.metodo),
     modo: modoEntrada(aposta.modoProtocolo || modosProtocolo[aposta.id] || modosProtocolo[aposta.nuvemId]).id
   })), [sheetBets, modosProtocolo]);
 
@@ -2971,13 +2978,15 @@ export default function App() {
             <button
               type="button"
               onClick={abrirEntradaManual}
-              disabled={protocoloRef.current.teto}
-              className={`mb-3 min-h-[42px] w-full px-3 py-2 rounded-lg text-sm font-bold whitespace-normal text-left sm:text-center ${protocoloRef.current.teto ? 'bg-slate-800 text-rose-300 cursor-not-allowed' : 'sm:w-auto bg-[#00c853] text-black'}`}
+              className="mb-3 min-h-[42px] w-full sm:w-auto px-3 py-2 rounded-lg text-sm font-bold whitespace-normal text-left sm:text-center bg-[#00c853] text-black"
             >
               {protocoloRef.current.teto
-                ? 'Limite mensal de 30 entradas atingido'
+                ? '+ Registrar Método F (liberado da trava)'
                 : '+ Registrar Entrada Manual (Ao Vivo)'}
             </button>
+            {protocoloRef.current.teto ? (
+              <p className="mb-3 text-[11px] text-violet-200">Limite de 30 cliques atingido. O Método F continua liberado e não consome cliques.</p>
+            ) : null}
             {entradaManualAberta && (
               <form onSubmit={salvarEntradaManual} className="mb-4 bg-[#161b22] border border-gray-800 rounded-xl p-4 space-y-3">
                 <div className="flex items-start justify-between gap-3">
@@ -3009,12 +3018,20 @@ export default function App() {
                   Método
                   <SeletorMetodo
                     valor={entradaManual.metodo}
-                    onChange={(valor) => setEntradaManual((atual) => ({ ...atual, metodo: valor }))}
+                    onChange={(valor) => setEntradaManual((atual) => ({
+                      ...atual,
+                      metodo: valor,
+                      erro: isentoDaTravaAntiTilt(valor) ? '' : atual.erro
+                    }))}
                   />
                 </label>
+                {isentoDaTravaAntiTilt(entradaManual.metodo) ? (
+                  <p className="text-[11px] text-violet-200">Método F não consome cliques e não é bloqueado pela trava.</p>
+                ) : null}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {Object.values(MODOS_ENTRADA).map((item) => {
-                    const cabe = cabeModo(protocoloRef.current.usados, item.id);
+                    const metodoF = isentoDaTravaAntiTilt(entradaManual.metodo);
+                    const cabe = metodoF || cabeModo(protocoloRef.current.usados, item.id);
                     const ativo = entradaManual.modo === item.id;
                     return (
                       <button
@@ -3099,7 +3116,11 @@ export default function App() {
                   <span>Já estou acompanhando na LayBack (não consumir API-Football)</span>
                 </label>
                 {entradaManual.erro ? <p className="text-xs text-red-400">{entradaManual.erro}</p> : null}
-                <button type="submit" disabled={entradaManual.salvando || !cabeModo(protocoloRef.current.usados, entradaManual.modo)} className="min-h-[42px] w-full rounded-lg bg-[#00c853] text-black text-sm font-bold disabled:opacity-60">
+                <button
+                  type="submit"
+                  disabled={entradaManual.salvando || (!isentoDaTravaAntiTilt(entradaManual.metodo) && (protocoloRef.current.teto || !cabeModo(protocoloRef.current.usados, entradaManual.modo)))}
+                  className="min-h-[42px] w-full rounded-lg bg-[#00c853] text-black text-sm font-bold disabled:opacity-60"
+                >
                   {entradaManual.salvando ? 'Salvando...' : 'Salvar na planilha'}
                 </button>
               </form>

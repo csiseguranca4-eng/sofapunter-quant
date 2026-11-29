@@ -57,7 +57,7 @@ function erroTransitorio(error) {
 const CACHE_ESTATICO_MS = 12 * 60 * 60 * 1000;
 const CACHE_DIA_COMPARTILHADO_MS = 60 * 1000;
 const TTL_AO_VIVO_MS = 30000;
-const PISO_SALDO = 700;
+const PISO_SALDO = 250;
 const AMOSTRA_LIGAS_MONITORADAS = 45;
 const AMOSTRA_PADRAO = 10;
 const INTERVALO_RELATORIO_MS = 30 * 60 * 1000;

@@ -1925,14 +1925,11 @@ const alertasSniperEnviados = new Set();
 const alertasZebraEnviados = new Set();
 const alertasAbafaEnviados = new Set();
 const alertasMetodoFEnviados = new Set();
-const alertasMetodoFBloqueados = new Set();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
 const TETO_SNIPER_DIA = 6800;
-const LIMITE_RADAR_DIA = 180;
+const PISO_COTA_SNIPER = 250;
 const COOLDOWN_ESTATISTICA_MS = 240000;
-const MAX_ESTATISTICAS_POR_CICLO = 8;
-const MAX_ODDS_POR_CICLO = 4;
 const STAKE_RADAR = 'US$ 4,00';
 const consumoSniper = { dia: '', total: 0 };
 let avisoTetoSniper = false;
@@ -2155,6 +2152,29 @@ function clienteApiSniper() {
   return createRequire(import.meta.url)('./services/apiFootball.js');
 }
 
+function lerSaldoRealSniper() {
+  const relatorio = clienteApiSniper().relatorioCota();
+  const limit = Number(relatorio?.limit);
+  const remaining = Number(relatorio?.remaining);
+  return {
+    limit: Number.isFinite(limit) ? limit : null,
+    remaining: Number.isFinite(remaining) ? remaining : null
+  };
+}
+
+function sincronizarConsumoSniper() {
+  const { limit, remaining } = lerSaldoRealSniper();
+  if (limit == null || remaining == null || limit <= 0) return false;
+  const dia = diaSniper();
+  if (consumoSniper.dia !== dia) {
+    consumoSniper.dia = dia;
+    avisoTetoSniper = false;
+  }
+  consumoSniper.total = Math.max(0, limit - remaining);
+  if (remaining >= PISO_COTA_SNIPER) avisoTetoSniper = false;
+  return true;
+}
+
 function reservarCotaSniper() {
   const dia = diaSniper();
   if (consumoSniper.dia !== dia) {
@@ -2162,10 +2182,21 @@ function reservarCotaSniper() {
     consumoSniper.total = 0;
     avisoTetoSniper = false;
   }
+  sincronizarConsumoSniper();
+  const relatorio = clienteApiSniper().relatorioCota();
+  const remaining = Number(relatorio?.remaining);
+  if (Number.isFinite(remaining) && remaining < PISO_COTA_SNIPER && relatorio?.pausada) {
+    if (!avisoTetoSniper) {
+      avisoTetoSniper = true;
+      console.warn(`[SNIPER] Pausa até o reset: saldo real da API-Football em ${remaining} (piso ${PISO_COTA_SNIPER}).`);
+    }
+    return false;
+  }
+  if (Number.isFinite(remaining)) return true;
   if (consumoSniper.total >= TETO_SNIPER_DIA) {
     if (!avisoTetoSniper) {
       avisoTetoSniper = true;
-      console.warn('[SNIPER] Pausa até amanhã: consumo diário chegou a 6800 de 7500 requisições.');
+      console.warn('[SNIPER] Pausa até amanhã: consumo local chegou a 6800 sem header de saldo da API-Football.');
     }
     return false;
   }
@@ -2183,14 +2214,14 @@ async function pedirApiSniper(caminho) {
   if (!reservarCotaSniper()) return null;
   try {
     const corpo = await clienteApiSniper().pedir(caminho, { origem: origemDoPedidoSniper(caminho) });
-    consumoSniper.total += 1;
+    if (!sincronizarConsumoSniper()) consumoSniper.total += 1;
     return corpo;
   } catch (erro) {
+    sincronizarConsumoSniper();
     if (/pausada até o reset/i.test(String(erro?.message || erro))) {
-      consumoSniper.total = TETO_SNIPER_DIA;
       if (!avisoTetoSniper) {
         avisoTetoSniper = true;
-        console.warn('[SNIPER] Pausa até amanhã: saldo da API-Football abaixo de 700 requisições.');
+        console.warn(`[SNIPER] Pausa até o reset: saldo da API-Football abaixo de ${PISO_COTA_SNIPER} requisições.`);
       }
       return null;
     }
@@ -2383,7 +2414,8 @@ let shadowAudit = null;
 function qualificaShadowF(jogo, pressao) {
   const minuto = Number(jogo?.minuto);
   const status = String(jogo?.status || '').toUpperCase();
-  if (status !== '2H' || minuto < 75 || minuto > 84) return false;
+  const segundoTempo = status === '2H' || status === 'LIVE';
+  if (!segundoTempo || minuto < 75 || minuto > 84) return false;
   const casa = Number(jogo?.golsCasa);
   const fora = Number(jogo?.golsFora);
   const empate = (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
@@ -2391,7 +2423,7 @@ function qualificaShadowF(jogo, pressao) {
 }
 
 const IDS_PRIORIDADE_F = new Set([253, 94, 197, 128, 140]);
-const IDS_BLOQUEIO_F = new Set([141, 79, 39]);
+const IDS_LIGAS_OFICIAIS_F = new Set(LIGAS_OFICIAIS.map((liga) => Number(liga.id)));
 
 function ligaPrioritariaMetodoF(jogo) {
   const id = Number(jogo?.idLiga);
@@ -2406,15 +2438,12 @@ function ligaPrioritariaMetodoF(jogo) {
   return laLiga && !nome.includes('2') && !nome.includes('segunda');
 }
 
-function ligaBloqueadaMetodoF(jogo) {
+function ligaElegivelMetodoF(jogo) {
   const id = Number(jogo?.idLiga);
-  if (IDS_BLOQUEIO_F.has(id)) return true;
-  const nome = rotuloRadar(jogo?.liga);
-  const pais = rotuloRadar(jogo?.pais);
-  if (nome.includes('laliga 2') || nome.includes('la liga 2') || nome.includes('segunda division')) return true;
-  if (nome.startsWith('2. bundesliga') || nome.startsWith('2 bundesliga')) return true;
-  const inglaterra = pais.includes('england') || pais.includes('inglaterra');
-  return nome === 'premier league' && (!pais || inglaterra);
+  if (IDS_LIGAS_OFICIAIS_F.has(id)) return true;
+  if (ehTier1(jogo)) return true;
+  if (ligaEuropaOuBrasil(jogo)) return true;
+  return ligaPrioritariaMetodoF(jogo);
 }
 
 function bancaAtualMetodoF() {
@@ -3017,9 +3046,6 @@ function pontuacaoPrioridadeRadar(jogo) {
 
 function ocuparRadar(jogo) {
   ligarRadarDia();
-  if (!ligaEuropaOuBrasil(jogo)) return false;
-  if (radarExpandido.ids.has(jogo.id)) return true;
-  if (radarExpandido.ids.size >= LIMITE_RADAR_DIA) return false;
   radarExpandido.ids.add(jogo.id);
   return true;
 }
@@ -3030,22 +3056,17 @@ function janelaEstatistica(jogo) {
   const casa = Number(jogo?.golsCasa);
   const fora = Number(jogo?.golsFora);
   if (!Number.isFinite(minuto)) return null;
-  const primeiro = status === '1H' || (status === 'LIVE' && minuto <= 45);
-  const segundo = status === '2H' || (status === 'LIVE' && minuto >= 46);
-  const zerado = casa === 0 && fora === 0;
-  const umAZero = (casa === 1 && fora === 0) || (casa === 0 && fora === 1);
-  const umUm = casa === 1 && fora === 1;
-  if (primeiro && minuto >= 24 && minuto <= 36 && (zerado || umAZero || umUm)) return '24-36';
-  if (segundo && minuto >= 55 && minuto <= 67 && (zerado || umUm)) return '55-67';
-  if (segundo && minuto >= 74 && minuto <= 84 && (zerado || umUm)) return '74-84';
+  const segundoTempo = status === '2H' || status === 'LIVE';
+  const empatado = (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
+  if (segundoTempo && minuto >= 74 && minuto <= 84 && empatado) return '74-84';
   return null;
 }
 
 function podeEstatistica(jogo, agora) {
   const ultimo = cooldownEstatisticaSniper.get(jogo.id) || 0;
   const minuto = Number(jogo.minuto);
-  const preciso = minuto === 35 || minuto === 36 || (minuto >= 75 && minuto <= 84);
-  return agora - ultimo >= (preciso ? 55000 : COOLDOWN_ESTATISTICA_MS);
+  const janelaF = minuto >= 74 && minuto <= 84;
+  return agora - ultimo >= (janelaF ? 55000 : COOLDOWN_ESTATISTICA_MS);
 }
 
 async function cicloSniperXG() {
@@ -3057,7 +3078,7 @@ async function cicloSniperXG() {
     const daRede = !api.aoVivoEmCache();
     if (daRede && !reservarCotaSniper()) return;
     const aoVivo = await api.listarCorpoAoVivo('sniper_live');
-    if (daRede) consumoSniper.total += 1;
+    if (daRede && !sincronizarConsumoSniper()) consumoSniper.total += 1;
     if (!aoVivo) return;
     const jogos = (Array.isArray(aoVivo.response) ? aoVivo.response : []).map(jogoAoVivo).filter(Boolean);
     limparRadarEncerrados(new Set(jogos.map((jogo) => jogo.id)));
@@ -3071,39 +3092,19 @@ async function cicloSniperXG() {
     }
     const candidatosRadar = [];
     for (const jogo of jogos) {
-      const janela = janelaEstatistica(jogo);
-      if (!janela) continue;
-      if (ligaEuropaOuBrasil(jogo)) candidatosRadar.push(jogo);
-      else if (janela === '74-84' && ligaPrioritariaMetodoF(jogo)) candidatosRadar.push(jogo);
+      if (janelaEstatistica(jogo) !== '74-84') continue;
+      if (!ligaElegivelMetodoF(jogo)) continue;
+      candidatosRadar.push(jogo);
     }
     candidatosRadar.sort((a, b) => pontuacaoPrioridadeRadar(b) - pontuacaoPrioridadeRadar(a));
     const admitidos = [];
     for (const jogo of candidatosRadar) {
-      if (ligaEuropaOuBrasil(jogo)) {
-        if (ocuparRadar(jogo)) admitidos.push(jogo);
-      } else {
-        admitidos.push(jogo);
-      }
+      if (ocuparRadar(jogo)) admitidos.push(jogo);
     }
 
-    for (const jogo of admitidos.filter((item) => !oddsPreJogoMap.has(item.id)).slice(0, MAX_ODDS_POR_CICLO)) {
-      const corpo = await pedirApiSniper(`/odds?fixture=${jogo.id}`);
-      if (!corpo) break;
-      guardarOddsPreJogo(jogo.id, corpo);
-    }
+    const filaStats = admitidos.filter((jogo) => podeEstatistica(jogo, agora));
 
-    const precisos = [];
-    const demais = [];
-    for (const jogo of admitidos) {
-      if (!podeEstatistica(jogo, agora)) continue;
-      const minuto = Number(jogo.minuto);
-      const preciso = minuto === 35 || minuto === 36 || (minuto >= 75 && minuto <= 84);
-      if (preciso) precisos.push(jogo);
-      else demais.push(jogo);
-    }
-    const filaStats = [...precisos, ...demais];
-
-    for (const jogo of filaStats.slice(0, MAX_ESTATISTICAS_POR_CICLO)) {
+    for (const jogo of filaStats) {
       try {
         cooldownEstatisticaSniper.set(jogo.id, Date.now());
         const corpo = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
@@ -3116,20 +3117,13 @@ async function cicloSniperXG() {
           console.warn(`[SHADOW] registro F ignorado: ${erro?.message || erro}`);
         }
         if (qualificaF) {
-          if (ligaBloqueadaMetodoF(jogo)) {
-            if (!alertasMetodoFBloqueados.has(jogo.id)) {
-              alertasMetodoFBloqueados.add(jogo.id);
-              console.log(`[MÉTODO F] bloqueado ${jogo.liga}: ${jogo.casa} x ${jogo.fora} ${jogo.minuto}'`);
-            }
-          } else {
-            const mensagemF = await textoMetodoF(jogo, pressao, oddF?.fonte === 'ao-vivo' ? oddF.odd : null);
-            await dispararAlerta(
-              jogo.id,
-              alertasMetodoFEnviados,
-              mensagemF,
-              `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' (odd ${oddF?.odd ?? ODD_METODO_F} ${oddF?.fonte ?? 'fallback'})`
-            );
-          }
+          const mensagemF = await textoMetodoF(jogo, pressao, oddF?.fonte === 'ao-vivo' ? oddF.odd : null);
+          await dispararAlerta(
+            jogo.id,
+            alertasMetodoFEnviados,
+            mensagemF,
+            `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' (odd ${oddF?.odd ?? ODD_METODO_F} ${oddF?.fonte ?? 'fallback'})`
+          );
         }
         try { await registrarShadowU(jogo, pressao); } catch (erro) {
           console.warn(`[SHADOW] registro U ignorado: ${erro?.message || erro}`);
@@ -3200,7 +3194,11 @@ async function cicloSniperXG() {
     console.warn(`[SNIPER] ciclo ignorado: ${erro?.message || erro}`);
   } finally {
     sniperEmCurso = false;
-    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar ${radarExpandido.ids.size}/${LIMITE_RADAR_DIA} | Cota Sniper hoje: ${consumoSniper.total}/${TETO_SNIPER_DIA}`);
+    const saldoReal = lerSaldoRealSniper().remaining;
+    const cota = saldoReal == null
+      ? `${consumoSniper.total}/${TETO_SNIPER_DIA}`
+      : `${consumoSniper.total} usadas, saldo ${saldoReal}`;
+    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Cota Sniper hoje: ${cota}`);
   }
 }
 

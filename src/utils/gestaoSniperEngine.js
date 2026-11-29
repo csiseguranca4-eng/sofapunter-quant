@@ -32,7 +32,13 @@ export function modoEntrada(id) {
   return MODOS_ENTRADA[id] || MODOS_ENTRADA.SNIPER_2T;
 }
 
+export function isentoDaTravaAntiTilt(entrada) {
+  const metodo = typeof entrada === 'string' ? entrada : entrada?.metodo;
+  return String(metodo || '').trim().toUpperCase() === 'F';
+}
+
 export function pesoClique(entrada) {
+  if (isentoDaTravaAntiTilt(entrada)) return 0;
   return modoEntrada(entrada?.modo || entrada?.modoProtocolo).cliques;
 }
 
