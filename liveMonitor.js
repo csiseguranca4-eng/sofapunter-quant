@@ -2148,6 +2148,23 @@ function lerNumeroSniper(lista, nomes) {
   return Number.isFinite(valor) ? valor : null;
 }
 
+function valorEstatisticaSniper(lista, nomes) {
+  const alvos = new Set(nomes.map((nome) => nome.toLowerCase()));
+  const item = (Array.isArray(lista) ? lista : []).find((linha) => alvos.has(String(linha?.type || '').toLowerCase()));
+  if (!item || item.value == null) return null;
+  const bruto = String(item.value).replace('%', '').replace(',', '.').trim();
+  if (!bruto) return null;
+  const valor = Number(bruto);
+  return Number.isFinite(valor) ? valor : null;
+}
+
+function xgEstimadoPorChutes(chutesNoAlvo, totalShots) {
+  const noAlvo = Number.isFinite(chutesNoAlvo) ? chutesNoAlvo : 0;
+  const total = Number.isFinite(totalShots) ? totalShots : noAlvo;
+  const foraDoAlvo = Math.max(0, total - noAlvo);
+  return (noAlvo * 0.28) + (foraDoAlvo * 0.06);
+}
+
 function clienteApiSniper() {
   return createRequire(import.meta.url)('./services/apiFootball.js');
 }
@@ -2351,13 +2368,14 @@ function blocoDoTime(times, teamId) {
 function resumoPressao(times, jogo) {
   const casa = blocoDoTime(times, jogo.idCasa);
   const fora = blocoDoTime(times, jogo.idFora);
-  const xgCasa = lerNumeroSniper(casa, ['expected_goals', 'Expected Goals']);
-  const xgFora = lerNumeroSniper(fora, ['expected_goals', 'Expected Goals']);
-  if (xgCasa == null && xgFora == null) return null;
-  const chutesCasa = lerNumeroSniper(casa, ['Shots on Goal', 'Shots on Target']) || 0;
-  const chutesFora = lerNumeroSniper(fora, ['Shots on Goal', 'Shots on Target']) || 0;
-  const totaisCasa = lerNumeroSniper(casa, ['Total Shots', 'Total shots']);
-  const totaisFora = lerNumeroSniper(fora, ['Total Shots', 'Total shots']);
+  const xgCasa = valorEstatisticaSniper(casa, ['expected_goals', 'Expected Goals']);
+  const xgFora = valorEstatisticaSniper(fora, ['expected_goals', 'Expected Goals']);
+  const chutesCasaBruto = valorEstatisticaSniper(casa, ['Shots on Goal', 'Shots on Target']);
+  const chutesForaBruto = valorEstatisticaSniper(fora, ['Shots on Goal', 'Shots on Target']);
+  const totaisCasa = valorEstatisticaSniper(casa, ['Total Shots', 'Total shots']);
+  const totaisFora = valorEstatisticaSniper(fora, ['Total Shots', 'Total shots']);
+  const chutesCasa = chutesCasaBruto || 0;
+  const chutesFora = chutesForaBruto || 0;
   const finalizacoes = totaisCasa == null && totaisFora == null
     ? chutesCasa + chutesFora
     : (totaisCasa || 0) + (totaisFora || 0);
@@ -2366,8 +2384,12 @@ function resumoPressao(times, jogo) {
   const cantosFora = lerNumeroSniper(fora, ['Corner Kicks', 'Corners', 'Corner kicks']) || 0;
   const vermelhosCasa = vermelhos('casa');
   const vermelhosFora = vermelhos('fora');
+  const xgCasaF = xgCasa == null ? xgEstimadoPorChutes(chutesCasaBruto, totaisCasa) : xgCasa;
+  const xgForaF = xgFora == null ? xgEstimadoPorChutes(chutesForaBruto, totaisFora) : xgFora;
   return {
     xgTotal: (xgCasa || 0) + (xgFora || 0),
+    xgEstimado: xgCasa == null || xgFora == null,
+    xgEstimadoTotal: xgCasaF + xgForaF,
     chutesTotal: chutesCasa + chutesFora,
     finalizacoes,
     escanteiosTotal: cantosCasa + cantosFora,
@@ -2377,6 +2399,13 @@ function resumoPressao(times, jogo) {
       fora: { xg: xgFora || 0, chutes: chutesFora, vermelhos: vermelhosFora, cantos: cantosFora }
     }
   };
+}
+
+function xgParaMetodoF(pressao) {
+  if (pressao?.xgEstimado && Number.isFinite(Number(pressao.xgEstimadoTotal))) {
+    return Number(pressao.xgEstimadoTotal);
+  }
+  return Number(pressao?.xgTotal);
 }
 
 function jogoAoVivo(bruto) {
@@ -2419,7 +2448,7 @@ function qualificaShadowF(jogo, pressao) {
   const casa = Number(jogo?.golsCasa);
   const fora = Number(jogo?.golsFora);
   const empate = (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
-  return empate && Number(pressao?.xgTotal) >= 1.5 && Number(pressao?.chutesTotal) >= 5;
+  return empate && xgParaMetodoF(pressao) >= 1.5 && Number(pressao?.chutesTotal) >= 5;
 }
 
 const IDS_PRIORIDADE_F = new Set([253, 94, 197, 128, 140]);
@@ -2490,13 +2519,16 @@ async function textoMetodoF(jogo, pressao, oddAoVivo = null) {
   const vermelhos = Number(pressao?.vermelhosTotal) || 0;
   const umUm = Number(jogo.golsCasa) === 1 && Number(jogo.golsFora) === 1;
   const minutoGol = umUm ? await minutoUltimoGol(jogo.id) : null;
+  const xgF = xgParaMetodoF(pressao);
+  const xgTexto = Number.isFinite(xgF) ? xgF.toFixed(2) : '0.00';
+  const marcaXg = pressao?.xgEstimado ? ' (xG est.)' : '';
 
-  const parecer = await parecerTecnicoMetodoF({
+  const parecer = await parecerMetodoFComTimeout({
     casa: jogo.casa,
     fora: jogo.fora,
     placar: `${jogo.golsCasa}x${jogo.golsFora}`,
     minuto,
-    xgTotal: Number(pressao.xgTotal).toFixed(2),
+    xgTotal: xgTexto,
     chutesTotal: pressao.chutesTotal,
     escanteios,
     vermelhos,
@@ -2509,7 +2541,7 @@ async function textoMetodoF(jogo, pressao, oddAoVivo = null) {
     `🏆 Liga: ${jogo.liga}`,
     `⚽ Times: ${jogo.casa} x ${jogo.fora}`,
     `📊 Placar: ${jogo.golsCasa}x${jogo.golsFora} | Minuto: ${minuto}' (janela 75'–84')`,
-    `🎯 xG total: ${Number(pressao.xgTotal).toFixed(2)} | 🥅 Chutes no alvo: ${pressao.chutesTotal}`,
+    `🎯 xG total: ${xgTexto}${marcaXg} | 🥅 Chutes no alvo: ${pressao.chutesTotal}`,
     `🚩 Escanteios totais: ${escanteios} | 🟥 Cartões vermelhos: ${vermelhos}`
   ];
   if (minutoGol) linhas.push(`⚽ Minuto do último gol: ${minutoGol}'`);
@@ -2518,12 +2550,36 @@ async function textoMetodoF(jogo, pressao, oddAoVivo = null) {
   linhas.push(
     '',
     zerado ? `Mercado: Over 0.5 no 0x0, entre 75' e 84'${textoOdd}.` : `Mercado: Over 2.5 no 1x1, entre 75' e 84'${textoOdd}.`,
-    `💰 Stake sugerida: ${formatarBrl(stake)} (2% da banca ${formatarBrl(banca)}). Marque o método F na planilha.`,
-    '',
-    '🤖 Parecer técnico (IA):',
-    parecer
+    `💰 Stake sugerida: ${formatarBrl(stake)} (2% da banca ${formatarBrl(banca)}). Marque o método F na planilha.`
   );
+  if (parecer) linhas.push('', '🤖 Parecer técnico (IA):', parecer);
   return linhas.join('\n');
+}
+
+async function parecerMetodoFComTimeout(contexto) {
+  let timer;
+  const limite = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      console.warn(`[MÉTODO F] Gemini excedeu 4s em ${contexto?.casa} x ${contexto?.fora}. Alerta segue só com os números.`);
+      resolve(null);
+    }, 4000);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  const pedido = parecerTecnicoMetodoF(contexto).then(
+    (texto) => {
+      const limpo = String(texto || '').trim();
+      return limpo || null;
+    },
+    (erro) => {
+      console.warn(`[MÉTODO F] Gemini: ${erro?.message || erro}`);
+      return null;
+    }
+  );
+  try {
+    return await Promise.race([pedido, limite]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function resultadoShadowF(golsEntrada, golsCasa, golsFora, stake = STAKE_METODO_F, odd = ODD_METODO_F) {
@@ -2699,7 +2755,7 @@ async function registrarShadowF(jogo, pressao, oddInfo = null) {
     placar: `${jogo.golsCasa}x${jogo.golsFora}`,
     mercado: zerado ? 'Over 0.5 (0x0)' : 'Over 2.5 (1x1)',
     gols: jogo.golsCasa + jogo.golsFora,
-    xg: Number(Number(pressao.xgTotal).toFixed(2)),
+    xg: Number(Number(xgParaMetodoF(pressao)).toFixed(2)),
     noAlvo: Number(pressao.chutesTotal),
     stake: STAKE_METODO_F,
     odd: leituraOdd.odd,
