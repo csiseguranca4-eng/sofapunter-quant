@@ -14,13 +14,15 @@ export function SeletorMetodo({ valor, onChange, className = CAMPO, incluirVazio
   );
 }
 
-export function SeletorLiga({ valor, onChange, className = CAMPO }) {
+export function SeletorLiga({ valor, onChange, className = CAMPO, permitirOutra = false }) {
   const atual = String(valor || '').trim();
-  const conhecida = LIGAS_RANKING.some((linha) => linha.liga === atual);
+  const outra = atual === '__OUTRA__';
+  const conhecida = !outra && LIGAS_RANKING.some((linha) => linha.liga === atual);
   return (
     <select aria-label="Liga" value={atual} onChange={(event) => onChange(event.target.value)} className={className}>
       <option value="">Selecione a liga</option>
-      {atual && !conhecida ? <option value={atual}>{atual}</option> : null}
+      {permitirOutra ? <option value="__OUTRA__">✏️ Outra liga (digitar nome)...</option> : null}
+      {atual && !conhecida && !outra ? <option value={atual}>{atual}</option> : null}
       {LIGAS_RANKING.map((linha) => (
         <option key={linha.ligaId} value={linha.liga}>{linha.liga}</option>
       ))}

@@ -1138,6 +1138,7 @@ export default function App() {
     mercado: '',
     metodo: 'MANUAL',
     liga: '',
+    ligaOutra: '',
     odd: '',
     stake: recommendedStake.toFixed(2),
     modo: 'SNIPER_2T',
@@ -1594,6 +1595,15 @@ export default function App() {
       setEntradaManual((atual) => ({ ...atual, erro: 'A odd precisa ser maior que 1.' }));
       return;
     }
+    const ligaSelecionada = String(entradaManual.liga || '').trim();
+    const ligaPersonalizada = String(entradaManual.ligaOutra || '').trim();
+    if (ligaSelecionada === '__OUTRA__' && !ligaPersonalizada) {
+      setEntradaManual((atual) => ({ ...atual, erro: 'Digite o nome da liga.' }));
+      return;
+    }
+    const league = ligaSelecionada === '__OUTRA__'
+      ? ligaPersonalizada
+      : casarLigaRanking(ligaSelecionada, LIGAS_RANKING);
     const modo = modoEntrada(entradaManual.modo);
     const metodoSalvo = normalizarMetodo(entradaManual.metodo) || 'MANUAL';
     const stakeTravada = Number(protocoloRef.current.stake) || stake;
@@ -1615,7 +1625,7 @@ export default function App() {
     const newBet = {
       id: `bet_${Date.now()}${Math.random().toString(36).substring(2, 5)}`,
       match: jogo.replace(/\s+vs\.?\s+/gi, ' x '),
-      league: casarLigaRanking(entradaManual.liga, LIGAS_RANKING),
+      league,
       metodo: metodoSalvo,
       market: mercado,
       marketType: categoriaMercado(mercado) || 'Outro',
@@ -3021,9 +3031,20 @@ export default function App() {
                 <label className="block text-[11px] text-gray-400">
                   Liga
                   <SeletorLiga
+                    permitirOutra
                     valor={entradaManual.liga}
-                    onChange={(valor) => setEntradaManual((atual) => ({ ...atual, liga: valor }))}
+                    onChange={(valor) => setEntradaManual((atual) => ({ ...atual, liga: valor, erro: '' }))}
                   />
+                  {entradaManual.liga === '__OUTRA__' ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={entradaManual.ligaOutra}
+                      onChange={(event) => setEntradaManual((atual) => ({ ...atual, ligaOutra: event.target.value, erro: '' }))}
+                      placeholder="Digite o nome da liga (ex: Eerste Divisie, MLS...)"
+                      className="mt-1 w-full min-h-[42px] bg-[#0d1117] border border-gray-700 rounded-lg px-3 text-sm text-white outline-none"
+                    />
+                  ) : null}
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-[11px] text-gray-400">
