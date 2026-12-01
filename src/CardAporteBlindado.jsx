@@ -1,25 +1,12 @@
 import { useMemo, useState } from 'react';
-import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, reais } from './metodoBanca.js';
-import { avaliarStatusMensal, simularTrajetoria5k } from './utils/gestaoSniperEngine.js';
+import { BANCA_OPERACIONAL, reais } from './metodoBanca.js';
+import { simularTrajetoria5k } from './utils/gestaoSniperEngine.js';
 
 export default function CardAporteBlindado({
-  mes = '',
-  bancaInicialMes = BANCA_OPERACIONAL,
-  bancaAtual = BANCA_OPERACIONAL,
-  lucroMes = null,
-  aportes = [],
-  onRegistrarAporte
+  bancaAtual = BANCA_OPERACIONAL
 }) {
-  const [aporteMensalTexto, setAporteMensalTexto] = useState('22');
+  const [aporteMensalTexto, setAporteMensalTexto] = useState('0');
   const [jurosTexto, setJurosTexto] = useState('8');
-  const inicial = Number(bancaInicialMes) || 0;
-  const lucro = Number.isFinite(Number(lucroMes)) ? Number(lucroMes) : (Number(bancaAtual) || 0) - inicial;
-  const jaRegistrado = aportes.some((item) => item.mes === mes && /cdb/i.test(String(item.nota || '')));
-  const status = avaliarStatusMensal({
-    bancaInicialMes: inicial,
-    bancaAtual: inicial + lucro,
-    aporteJaRealizadoNoMes: jaRegistrado
-  });
   const aporteMensal = Number(String(aporteMensalTexto).replace(',', '.'));
   const jurosPercentual = Number(String(jurosTexto).replace(',', '.'));
   const trajetoria = useMemo(
@@ -32,37 +19,9 @@ export default function CardAporteBlindado({
   const jurosRotulo = Number.isFinite(jurosPercentual)
     ? `${jurosPercentual}`.replace('.', ',')
     : '8';
-  const progresso = status.lucroAlvo > 0
-    ? Math.max(0, Math.min(1, status.lucroMes / status.lucroAlvo))
-    : 0;
 
   return (
     <section className="space-y-3">
-        <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-          <h3 className="text-sm font-bold text-white">Aporte Condicionado (CDB Liquidez Diária Inter)</h3>
-          <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-            O aporte de {reais(APORTE_PROTOCOLO)} entra na banca quando o mês fecha +8% sobre a banca do dia 1º.
-          </p>
-          <div className="mt-3 flex justify-between gap-3 text-[11px]">
-            <span className="text-slate-300">Meta {reais(status.lucroAlvo, true)} · lucro {reais(status.lucroMes, true)}</span>
-            <span className={status.metaBatida ? 'text-emerald-300 font-bold' : 'text-amber-300 font-bold'}>
-              {status.metaBatida ? 'Meta batida' : `Faltam ${reais(status.faltaParaMeta)}`}
-            </span>
-          </div>
-          <div className="h-2 mt-2 rounded-full bg-slate-800 overflow-hidden">
-            <div className="h-full bg-emerald-400" style={{ width: `${progresso * 100}%` }} />
-          </div>
-          <button
-            type="button"
-            disabled={!status.podeAportar}
-            onClick={onRegistrarAporte}
-            className={`mt-3 min-h-[42px] w-full rounded-lg text-sm font-bold ${status.podeAportar ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-500 cursor-not-allowed'}`}
-          >
-            Confirmar Aporte CDB (+{reais(APORTE_PROTOCOLO)})
-          </button>
-          {jaRegistrado ? <p className="text-[11px] text-emerald-300 mt-2">Aporte de {reais(APORTE_PROTOCOLO)} já somado à banca neste mês.</p> : null}
-        </article>
-
       <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
         <div className="flex flex-col gap-3">
           <div>
@@ -71,7 +30,7 @@ export default function CardAporteBlindado({
               {trajetoria.totalMeses > 0 ? ` · ${trajetoria.totalMeses} meses` : ''}
             </h3>
             <p className="text-[11px] text-slate-400 mt-1">
-              Parte da banca atual de {reais(bancaAtual)}. Juros de +{jurosRotulo}% ao mês, com o aporte mensal digitado.
+              Parte da banca atual de {reais(bancaAtual)}. O mês 1 soma essa banca com o aporte digitado, sem juros. O crescimento de +{jurosRotulo}% começa no mês 2.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

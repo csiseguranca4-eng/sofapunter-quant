@@ -10,8 +10,8 @@ import { badgeMetodo, casarLigaRanking, classeBadgeMetodo, metodoSeguro, normali
 import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
 import AuditoriaRoi from './AuditoriaRoi.jsx';
-import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, calcularProtocoloMensal, gravarModoProtocolo, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
-import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, STAKE_PADRAO, combinarAportes, gravarAportes, lerAportes } from './metodoBanca.js';
+import { MODOS_ENTRADA, avisoStop, calcularProtocoloMensal, gravarModoProtocolo, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
+import { BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, STAKE_PADRAO, combinarAportes, gravarAportes, lerAportes, normalizarAporte } from './metodoBanca.js';
 import RegistroAporte from './RegistroAporte.jsx';
 
 function nomesIguais(a, b) {
@@ -467,21 +467,164 @@ function apostaContaNaBanca(aposta) {
   return Boolean(dia) && dia >= INICIO_METODO;
 }
 
+function aporteDoRegistro(linha, notaInformada) {
+  const valor = Number(linha?.valor ?? linha?.stake ?? linha?.lucro);
+  const dataBruta = String(linha?.data || linha?.created_at || linha?.em || '');
+  const data = dataCalendarioLocal(dataBruta) || diaNoFuso(Date.now());
+  const jogo = String(linha?.jogo || linha?.match || '').trim();
+  const notaPadrao = !jogo || jogo === 'Aporte manual' || jogo === 'Aporte na banca' || jogo === '__aporte__';
+  const notaExplicita = notaInformada == null ? null : String(notaInformada).trim();
+  const nota = notaExplicita != null ? notaExplicita : (notaPadrao ? '' : jogo);
+  return normalizarAporte({
+    id: linha?.id,
+    valor,
+    nota,
+    em: linha?.created_at || linha?.em || new Date().toISOString(),
+    data,
+    mes: String(data).slice(0, 7)
+  });
+}
+
 async function pedirAporte(caminho, opcoes) {
   const destinos = [`${API_BASE}${caminho}`];
   if (emLocal() && !import.meta.env.VITE_API_URL) destinos.push(apiUrl(caminho));
   let ultimo = 'A nuvem não confirmou o aporte.';
   for (const destino of destinos) {
     try {
-      const resp = await fetch(destino, opcoes);
+      const resp = await fetch(destino, {
+        ...opcoes,
+        signal: AbortSignal.timeout(20000)
+      });
       const data = await resp.json().catch(() => null);
-      if (resp.ok && data?.success) return { ok: true, data };
-      ultimo = data?.message || ultimo;
+      if (resp.ok && data?.success) return { ok: true, data, indisponivel: false };
+      if (resp.status >= 500 || data == null) {
+        ultimo = data?.message || `Servidor indisponível (HTTP ${resp.status}). O Render pode estar dormindo.`;
+        continue;
+      }
+      return { ok: false, data, message: data?.message || ultimo, indisponivel: false };
     } catch (erro) {
-      ultimo = erro?.message || ultimo;
+      const abortado = erro?.name === 'TimeoutError' || erro?.name === 'AbortError';
+      ultimo = abortado
+        ? 'O servidor demorou para responder. O Render pode estar dormindo.'
+        : (erro?.message || ultimo);
     }
   }
+  return { ok: false, message: ultimo, indisponivel: true };
+}
+
+async function listarAportesNoSupabase() {
+  if (!supabaseMonitor) return [];
+  const selecoes = ['id, jogo, mercado, stake, data, created_at', 'id, jogo, mercado, stake, created_at'];
+  for (const colunas of selecoes) {
+    const resultado = await supabaseMonitor
+      .from('apostas')
+      .select(colunas)
+      .eq('mercado', '__aporte__')
+      .order('id', { ascending: false })
+      .limit(500);
+    if (!resultado.error) {
+      return (resultado.data || []).map((linha) => aporteDoRegistro(linha)).filter(Boolean);
+    }
+  }
+  return [];
+}
+
+async function buscarAporteRecente(valor, jogo) {
+  if (!supabaseMonitor) return null;
+  const resultado = await supabaseMonitor
+    .from('apostas')
+    .select('id, jogo, mercado, stake, data, created_at')
+    .eq('mercado', '__aporte__')
+    .eq('stake', valor)
+    .order('id', { ascending: false })
+    .limit(8);
+  if (resultado.error || !Array.isArray(resultado.data)) return null;
+  const agora = Date.now();
+  return resultado.data.find((linha) => {
+    if (String(linha.jogo || '') !== jogo) return false;
+    const criado = Date.parse(linha.created_at || '');
+    return Number.isFinite(criado) && agora - criado < 120000;
+  }) || null;
+}
+
+async function gravarAporteNoSupabase({ valor, nota }) {
+  if (!supabaseMonitor) {
+    return { ok: false, message: 'Cliente Supabase indisponível no navegador. O aporte não foi gravado.' };
+  }
+  const quantia = Math.round(Number(valor) * 100) / 100;
+  if (!(quantia > 0)) return { ok: false, message: 'Informe um valor de aporte maior que zero.' };
+  const observacao = String(nota || '').trim().replace(/\s+/g, ' ').slice(0, 180);
+  const jogo = observacao || 'Aporte manual';
+  const hoje = diaNoFuso(Date.now());
+  const recente = await buscarAporteRecente(quantia, jogo);
+  if (recente) {
+    const aporte = aporteDoRegistro(recente, observacao);
+    if (aporte) return { ok: true, data: { aporte } };
+  }
+  const corpo = {
+    mercado: '__aporte__',
+    stake: quantia,
+    odd: 1,
+    status: 'pendente',
+    data: hoje,
+    jogo,
+    lucro: 0
+  };
+  let ultimo = 'O Supabase recusou o aporte.';
+  for (let tentativa = 0; tentativa < 6; tentativa += 1) {
+    const resultado = await supabaseMonitor.from('apostas').insert(corpo).select('id').single();
+    if (!resultado.error && resultado.data?.id != null) {
+      const aporte = aporteDoRegistro({
+        ...corpo,
+        id: resultado.data.id,
+        created_at: new Date().toISOString()
+      }, observacao);
+      if (!aporte) return { ok: false, message: 'O aporte foi enviado, mas o valor não voltou na resposta.' };
+      return { ok: true, data: { aporte } };
+    }
+    ultimo = resultado.error?.message || ultimo;
+    if (resultado.error?.code === 'PGRST116' || /0 rows|Cannot coerce/i.test(ultimo)) {
+      const achado = await buscarAporteRecente(quantia, jogo);
+      const aporte = achado ? aporteDoRegistro(achado, observacao) : null;
+      if (aporte) return { ok: true, data: { aporte } };
+      return { ok: false, message: ultimo };
+    }
+    if (/status|check|enum/i.test(ultimo) && corpo.status === 'pendente') {
+      corpo.status = 'PENDENTE';
+      continue;
+    }
+    const citada = String(ultimo).match(/'([^']+)'/);
+    const coluna = citada ? citada[1] : '';
+    if (!coluna || !Object.prototype.hasOwnProperty.call(corpo, coluna)) break;
+    delete corpo[coluna];
+  }
   return { ok: false, message: ultimo };
+}
+
+async function apagarAporteNoSupabase(id) {
+  if (!supabaseMonitor) return { ok: false, message: 'Cliente Supabase indisponível no navegador.' };
+  const numero = Number(id);
+  if (!Number.isSafeInteger(numero) || numero <= 0) return { ok: false, message: 'Aporte inválido.' };
+  const resultado = await supabaseMonitor.from('apostas').delete().eq('id', numero).eq('mercado', '__aporte__');
+  if (resultado.error) return { ok: false, message: resultado.error.message };
+  return { ok: true, data: { success: true } };
+}
+
+async function publicarAporte({ valor, nota }) {
+  const enviado = await pedirAporte('/api/aportes', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ valor, nota, observacao: nota })
+  });
+  if (enviado.ok && enviado.data?.aporte) return enviado;
+  const mensagemApi = String(enviado.message || '');
+  if (/maior que zero/i.test(mensagemApi)) {
+    return { ok: false, message: mensagemApi };
+  }
+  const direto = await gravarAporteNoSupabase({ valor, nota });
+  if (direto.ok && direto.data?.aporte) return direto;
+  const detalhe = [mensagemApi, direto.message].filter(Boolean).join(' · ');
+  return { ok: false, message: detalhe || 'Não foi possível gravar o aporte na banca.' };
 }
 
 function bancaConsolidada(apostas, listaAportes) {
@@ -985,25 +1128,22 @@ export default function App() {
           throw new Error(data?.message || 'Resposta inválida da planilha.');
         }
         const remotas = listaDeApostas(data);
-        if (Array.isArray(data.aportes)) {
-          const fundidos = combinarAportes(data.aportes, lerAportes());
-          gravarAportes(fundidos);
-          if (ativo) setAportes(fundidos);
-          const pendentes = fundidos.filter((item) => !/^\d+$/.test(String(item.id)));
-          for (const item of pendentes) {
-            const enviado = await pedirAporte('/api/aportes', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ valor: item.valor, nota: item.nota })
-            });
-            if (!ativo || !enviado.ok || !enviado.data?.aporte) continue;
-            setAportes((atual) => {
-              const semLocal = (atual || []).filter((linha) => String(linha.id) !== String(item.id));
-              const proximos = combinarAportes([enviado.data.aporte], semLocal);
-              gravarAportes(proximos);
-              return proximos;
-            });
-          }
+        const nuvemAportes = Array.isArray(data.aportes) && data.aportes.length
+          ? data.aportes
+          : await listarAportesNoSupabase();
+        const fundidos = combinarAportes(nuvemAportes, lerAportes());
+        gravarAportes(fundidos);
+        if (ativo) setAportes(fundidos);
+        const pendentes = fundidos.filter((item) => !/^\d+$/.test(String(item.id)));
+        for (const item of pendentes) {
+          const enviado = await publicarAporte({ valor: item.valor, nota: item.nota });
+          if (!ativo || !enviado.ok || !enviado.data?.aporte) continue;
+          setAportes((atual) => {
+            const semLocal = (atual || []).filter((linha) => String(linha.id) !== String(item.id));
+            const proximos = combinarAportes([enviado.data.aporte], semLocal);
+            gravarAportes(proximos);
+            return proximos;
+          });
         }
         remotoAplicado = true;
         aplicar(remotas, true);
@@ -1013,6 +1153,14 @@ export default function App() {
       } catch (err) {
         console.warn('Histórico do backend indisponível, usando o livro local:', err?.message || err);
         if (!remotoAplicado) aplicar(fallbackLocal(), false);
+        const diretos = await listarAportesNoSupabase();
+        if (ativo && diretos.length) {
+          setAportes((atual) => {
+            const proximos = combinarAportes(diretos, atual);
+            gravarAportes(proximos);
+            return proximos;
+          });
+        }
       } finally {
         clearTimeout(espera);
         if (ativo) setIsDataLoaded(true);
@@ -2158,11 +2306,6 @@ export default function App() {
   const bancaInicialMes = monthLedger.months[currentMonthKey]?.initial ?? BANCA_OPERACIONAL;
   const lucroMes = monthLedger.months[currentMonthKey]?.profit || 0;
   const regraStake = calcularProtocoloMensal(bancaExibida);
-  const statusMes = avaliarStatusMensal({
-    bancaInicialMes,
-    bancaAtual: bancaInicialMes + lucroMes,
-    aporteJaRealizadoNoMes: aportes.some((item) => item.mes === currentMonthKey && /cdb/i.test(String(item.nota || '')))
-  });
   const protocoloMes = {
     mes: currentMonthKey,
     bancaInicialMes,
@@ -2173,8 +2316,7 @@ export default function App() {
     stake: regraStake.stakeCongelada,
     risco80: regraStake.riscoRealCorte80,
     riscoRealPctBanca: regraStake.riscoRealPctBanca,
-    aportes,
-    statusMes
+    aportes
   };
   protocoloRef.current = {
     stake: regraStake.stakeCongelada,
@@ -2189,21 +2331,50 @@ export default function App() {
       return proximos;
     });
   };
-  const confirmarAporteManual = async ({ valor, nota }) => {
-    const enviado = await pedirAporte('/api/aportes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ valor, nota })
+  const recarregarAportes = async () => {
+    try {
+      const resp = await fetch(`${API_BASE}/api/saved-data`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000)
+      });
+      const data = await resp.json();
+      if (resp.ok && Array.isArray(data?.aportes) && data.aportes.length) {
+        setAportes((atual) => {
+          const proximos = combinarAportes(data.aportes, atual);
+          gravarAportes(proximos);
+          return proximos;
+        });
+        return;
+      }
+    } catch (_) { /* a lista local já recebeu o aporte; tenta o cliente */ }
+    const diretos = await listarAportesNoSupabase();
+    if (!diretos.length) return;
+    setAportes((atual) => {
+      const proximos = combinarAportes(diretos, atual);
+      gravarAportes(proximos);
+      return proximos;
     });
-    if (!enviado.ok || !enviado.data?.aporte) return { ok: false, message: enviado.message };
+  };
+  const confirmarAporteManual = async ({ valor, nota }) => {
+    const enviado = await publicarAporte({ valor, nota });
+    if (!enviado.ok || !enviado.data?.aporte) {
+      return { ok: false, message: enviado.message || 'Não foi possível gravar o aporte na banca.' };
+    }
     incluirAporteNaLista(enviado.data.aporte);
+    await recarregarAportes();
     return { ok: true };
   };
   const excluirAporteManual = async (item) => {
     const id = String(item?.id || '');
     if (/^\d+$/.test(id)) {
-      const enviado = await pedirAporte(`/api/aportes/${id}`, { method: 'DELETE' });
-      if (!enviado.ok) return { ok: false, message: enviado.message };
+      let enviado = await pedirAporte(`/api/aportes/${id}`, { method: 'DELETE' });
+      if (!enviado.ok) {
+        const direto = await apagarAporteNoSupabase(id);
+        if (!direto.ok) {
+          const detalhe = [enviado.message, direto.message].filter(Boolean).join(' · ');
+          return { ok: false, message: detalhe || 'Não foi possível excluir o aporte.' };
+        }
+      }
     }
     setAportes((atual) => {
       const proximos = (atual || []).filter((linha) => String(linha.id) !== id);
@@ -2211,14 +2382,6 @@ export default function App() {
       return proximos;
     });
     return { ok: true };
-  };
-  const registrarAporteInter = async () => {
-    if (!statusMes.podeAportar) return;
-    const enviado = await confirmarAporteManual({
-      valor: APORTE_PROTOCOLO,
-      nota: 'Aporte condicionado CDB'
-    });
-    if (!enviado.ok) alert(enviado.message || 'Não foi possível registrar o aporte CDB.');
   };
 
   const selectedMonthKey = profitSelectValue === 'CURRENT' ? currentMonthKey : profitSelectValue;
@@ -3059,7 +3222,6 @@ export default function App() {
                 linhas={linhasFinanceiras}
                 hoje={getTodayLocal()}
                 protocolo={protocoloMes}
-                onRegistrarAporte={registrarAporteInter}
               />
             ) : (
             <>

@@ -322,9 +322,10 @@ function aporteDaLinha(linha) {
   const valor = Number(linha?.stake ?? linha?.lucro ?? linha?.valor);
   if (!(valor > 0)) return null;
   const notaBruta = String(linha?.jogo || linha?.match || '').trim();
-  const nota = !notaBruta || notaBruta === 'Aporte na banca' || notaBruta === MERCADO_APORTE ? '' : notaBruta;
+  const nota = !notaBruta || notaBruta === 'Aporte na banca' || notaBruta === 'Aporte manual' || notaBruta === MERCADO_APORTE ? '' : notaBruta;
+  const dataColuna = String(linha?.data || '').slice(0, 10);
   const em = String(linha?.created_at || linha?.em || new Date().toISOString());
-  const data = diaSaoPaulo(em) || em.slice(0, 10);
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(dataColuna) ? dataColuna : (diaSaoPaulo(em) || em.slice(0, 10));
   const mes = /^\d{4}-\d{2}-\d{2}$/.test(data) ? data.slice(0, 7) : '';
   if (!mes) return null;
   return {
@@ -346,16 +347,25 @@ async function registrarAporteBanca(corpo) {
   const quantia = Math.round(Number(String(corpo?.valor ?? corpo?.stake ?? '').replace(',', '.')) * 100) / 100;
   if (!(quantia > 0)) throw new Error('Informe um valor de aporte maior que zero.');
   const nota = String(corpo?.nota || corpo?.observacao || '').trim().replace(/\s+/g, ' ').slice(0, 180);
+  const hoje = diaSaoPaulo(new Date().toISOString());
   const campos = {
-    jogo: nota || 'Aporte na banca',
+    jogo: nota || 'Aporte manual',
     mercado: MERCADO_APORTE,
-    status: 'PENDENTE',
+    status: 'pendente',
     stake: quantia,
-    lucro: quantia,
-    odd: null,
-    metricas_resumo: { tipo: 'aporte', nota, valor: quantia }
+    odd: 1,
+    data: hoje,
+    lucro: 0
   };
-  const gravada = await inserirLinhaAposta(campos);
+  let gravada;
+  try {
+    gravada = await inserirLinhaAposta(campos);
+  } catch (erro) {
+    const mensagem = String(erro?.message || erro);
+    if (!/status|pendente|check|enum/i.test(mensagem)) throw erro;
+    gravada = await inserirLinhaAposta({ ...campos, status: 'PENDENTE' });
+    campos.status = 'PENDENTE';
+  }
   return aporteDaLinha({
     ...campos,
     id: gravada?.id,
@@ -589,7 +599,7 @@ async function lerTabelaPlanilha(nome) {
     if (ordem) consulta = consulta.order(ordem, { ascending: false });
     return consulta;
   };
-  let resultado = await tentar('id, jogo, mercado, odd, stake, status, lucro, created_at, fixture_id, liga, metodo', 'created_at');
+  let resultado = await tentar('id, jogo, mercado, odd, stake, status, lucro, created_at, fixture_id, liga, metodo, data', 'created_at');
   if (resultado.error) resultado = await tentar('*', 'created_at');
   if (resultado.error) resultado = await tentar('*', 'id');
   if (resultado.error) {

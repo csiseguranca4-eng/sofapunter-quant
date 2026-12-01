@@ -98,21 +98,14 @@ function leituraDoMes(linhas, hoje) {
   };
 }
 
-export function PainelMetodo({ linhas, hoje, protocolo, onRegistrarAporte }) {
+export function PainelMetodo({ linhas, hoje, protocolo }) {
   const aporte = useMemo(() => leituraDoMes(linhas, hoje), [linhas, hoje]);
   const leitura = protocolo || aporte;
   const hojeResumo = resumoDoDia(linhas, hoje);
 
   return (
     <div className="space-y-3">
-      <CardAporteBlindado
-        mes={leitura.mes}
-        bancaInicialMes={leitura.bancaInicialMes}
-        bancaAtual={leitura.bancaAtual}
-        lucroMes={leitura.lucroMes}
-        aportes={leitura.aportes || []}
-        onRegistrarAporte={onRegistrarAporte}
-      />
+      <CardAporteBlindado bancaAtual={leitura.bancaAtual} />
       <section className="bg-[#161b22] border border-gray-800 rounded-xl p-4">
         <h3 className="text-sm font-bold text-white">Status do dia</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">

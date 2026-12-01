@@ -145,29 +145,40 @@ export function avaliarStatusMensal({
 }
 
 export function simularTrajetoria5k(bancaAtual, opcoes = false) {
-  let banca = Number(bancaAtual) || 0;
+  const saldoInicial = Number(bancaAtual) || 0;
   const legado = typeof opcoes === 'boolean' || opcoes == null;
   const aporteInformado = legado ? (opcoes ? APORTE_MENSAL : 0) : Number(opcoes.aporteMensal);
   const taxaInformada = legado ? TAXA_MENSAL : Number(opcoes.taxaMensal);
-  const aporte = Number.isFinite(aporteInformado) ? aporteInformado : 0;
+  const aporte = Number.isFinite(aporteInformado) && aporteInformado > 0 ? aporteInformado : 0;
   const taxa = Number.isFinite(taxaInformada) ? taxaInformada : TAXA_MENSAL;
-  if (banca >= META_BANCA) return { totalMeses: 0, marcos: [], semProgresso: false, taxa, aporte };
-  if (!(banca > 0)) return { totalMeses: null, marcos: [], semProgresso: false, taxa, aporte };
+  if (saldoInicial >= META_BANCA) return { totalMeses: 0, marcos: [], semProgresso: false, taxa, aporte };
+  if (!(saldoInicial > 0) && !(aporte > 0)) return { totalMeses: null, marcos: [], semProgresso: false, taxa, aporte };
 
   const historico = [];
-  let mes = 0;
+  let banca = arredondar(saldoInicial + aporte);
+  let mes = 1;
+  const abertura = calcularProtocoloMensal(banca);
+  historico.push({
+    mes,
+    marco: 'Mês 1',
+    banca,
+    stake: abertura.stakeCongelada,
+    lucroMensal: 0
+  });
+
   while (banca < META_BANCA && mes < 600) {
     const lucroMensal = banca * taxa;
     if (!(lucroMensal + aporte > 0.004)) {
-      return { totalMeses: null, marcos: [], semProgresso: true, taxa, aporte };
+      return { totalMeses: null, marcos: historico, semProgresso: true, taxa, aporte };
     }
     mes += 1;
+    const baseDoJuros = banca;
+    banca = arredondar(baseDoJuros + lucroMensal + aporte);
     const protocolo = calcularProtocoloMensal(banca);
-    banca += lucroMensal + aporte;
     historico.push({
       mes,
       marco: `Mês ${mes}`,
-      banca: arredondar(banca),
+      banca,
       stake: protocolo.stakeCongelada,
       lucroMensal: arredondar(lucroMensal)
     });

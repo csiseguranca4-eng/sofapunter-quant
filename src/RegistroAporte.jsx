@@ -13,26 +13,39 @@ export default function RegistroAporte({ aportes = [], onConfirmar, onExcluir })
   const [nota, setNota] = useState('');
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState('');
+  const [listaAberta, setListaAberta] = useState(false);
   const lista = Array.isArray(aportes) ? aportes : [];
+
+  const avisarFalha = (mensagem) => {
+    const texto = mensagem || 'Não foi possível gravar o aporte na banca.';
+    setErro(texto);
+    window.alert(texto);
+  };
 
   const confirmar = async (event) => {
     event.preventDefault();
     const quantia = Number(String(valor).replace(',', '.'));
     if (!Number.isFinite(quantia) || !(quantia > 0)) {
-      setErro('Informe um valor maior que zero.');
+      avisarFalha('Informe um valor maior que zero.');
       return;
     }
     setSalvando('salvar');
     setErro('');
-    const resultado = await onConfirmar({ valor: quantia, nota: nota.trim() });
+    let resultado;
+    try {
+      resultado = await onConfirmar({ valor: quantia, nota: nota.trim() });
+    } catch (erroGravacao) {
+      resultado = { ok: false, message: erroGravacao?.message || 'Não foi possível gravar o aporte na banca.' };
+    }
     setSalvando('');
     if (!resultado?.ok) {
-      setErro(resultado?.message || 'Não foi possível gravar o aporte.');
+      avisarFalha(resultado?.message);
       return;
     }
     setValor('');
     setNota('');
     setAberto(false);
+    setListaAberta(true);
   };
 
   const excluir = async (item) => {
@@ -95,7 +108,7 @@ export default function RegistroAporte({ aportes = [], onConfirmar, onExcluir })
         </form>
       ) : null}
       {erro ? <p className="text-xs text-red-400 mt-2">{erro}</p> : null}
-      <details className="mt-3">
+      <details className="mt-3" open={listaAberta} onToggle={(event) => setListaAberta(event.currentTarget.open)}>
         <summary className="cursor-pointer text-xs font-semibold text-sky-300">Aportes Realizados ({lista.length})</summary>
         {lista.length === 0 ? (
           <p className="text-xs text-gray-500 mt-2">Nenhum aporte registrado.</p>
@@ -115,7 +128,7 @@ export default function RegistroAporte({ aportes = [], onConfirmar, onExcluir })
                   <tr key={item.id} className="border-b border-gray-800/70 text-gray-200">
                     <td className="py-2 pr-3">{dataAporte(item)}</td>
                     <td className="py-2 pr-3 text-right text-emerald-300 font-semibold">{reais(item.valor)}</td>
-                    <td className="py-2 pr-3">{item.nota || 'Aporte na banca'}</td>
+                    <td className="py-2 pr-3">{item.nota || 'Aporte manual'}</td>
                     <td className="py-2 text-right">
                       <button
                         type="button"
