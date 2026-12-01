@@ -1606,8 +1606,7 @@ export default function App() {
       : casarLigaRanking(ligaSelecionada, LIGAS_RANKING);
     const modo = modoEntrada(entradaManual.modo);
     const metodoSalvo = normalizarMetodo(entradaManual.metodo) || 'MANUAL';
-    const stakeTravada = Number(protocoloRef.current.stake) || stake;
-    if (!(stakeTravada > 0)) {
+    if (!Number.isFinite(stake) || !(stake > 0)) {
       setEntradaManual((atual) => ({ ...atual, erro: 'Informe a stake em R$.' }));
       return;
     }
@@ -1620,7 +1619,7 @@ export default function App() {
       }
     }
     const statusLocal = status === 'PENDENTE' ? 'PENDING' : status;
-    const rascunho = { status: statusLocal, stake: stakeTravada, odd, returnedAmount };
+    const rascunho = { status: statusLocal, stake, odd, returnedAmount };
     const realProfit = entryNetProfit(rascunho);
     const newBet = {
       id: `bet_${Date.now()}${Math.random().toString(36).substring(2, 5)}`,
@@ -1630,7 +1629,7 @@ export default function App() {
       market: mercado,
       marketType: categoriaMercado(mercado) || 'Outro',
       odd: Number(odd.toFixed(2)),
-      stake: Number(stakeTravada.toFixed(2)),
+      stake: Number(stake.toFixed(2)),
       status: statusLocal,
       returnedAmount,
       realProfit,
@@ -3057,18 +3056,34 @@ export default function App() {
                       className="mt-1 w-full min-h-[42px] bg-[#0d1117] border border-gray-700 rounded-lg px-3 text-sm text-white outline-none"
                     />
                   </label>
-                  <label className="block text-[11px] text-gray-400">
-                    Stake (R$)
-                    <input
-                      inputMode="decimal"
-                      readOnly
-                      value={entradaManual.stake}
-                      aria-readonly="true"
-                      className="mt-1 w-full min-h-[42px] bg-[#0d1117] border border-slate-700 rounded-lg px-3 text-sm text-white outline-none cursor-not-allowed"
-                    />
-                    <span className="mt-1 block text-[11px] font-semibold text-sky-300">Stake Travada pelo Protocolo ({protocoloRef.current.legenda})</span>
-                    <span className="mt-1 block text-[11px] font-semibold text-amber-300">{avisoStop(entradaManual.modo, protocoloRef.current.stake)}</span>
-                  </label>
+                  <div className="block text-[11px] text-gray-400">
+                    <span>Stake (R$)</span>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        inputMode="decimal"
+                        aria-label="Stake (R$)"
+                        value={entradaManual.stake}
+                        onChange={(event) => setEntradaManual((atual) => ({ ...atual, stake: event.target.value, erro: '' }))}
+                        placeholder="2.03"
+                        className="w-full min-h-[42px] bg-[#0d1117] border border-gray-700 rounded-lg px-3 text-sm text-white outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEntradaManual((atual) => {
+                          const numero = Number(String(atual.stake ?? '').replace(',', '.'));
+                          if (!Number.isFinite(numero) || numero <= 0) return atual;
+                          const centavos = Math.round(numero * 100);
+                          const metade = Math.round(centavos / 2) / 100;
+                          return { ...atual, stake: metade.toFixed(2), erro: '' };
+                        })}
+                        className="min-h-[42px] shrink-0 rounded-lg border border-sky-700 bg-sky-500/15 px-3 text-xs font-bold text-sky-200"
+                      >
+                        ½ Stake
+                      </button>
+                    </div>
+                    <span className="mt-1 block text-[11px] font-semibold text-sky-300">Sugestão da banca: R$ {Number(protocoloRef.current.stake || 0).toFixed(2).replace('.', ',')} ({protocoloRef.current.legenda})</span>
+                    <span className="mt-1 block text-[11px] font-semibold text-amber-300">{avisoStop(entradaManual.modo, Number(String(entradaManual.stake || '').replace(',', '.')) || protocoloRef.current.stake)}</span>
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[

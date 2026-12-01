@@ -231,7 +231,7 @@ export default function LaboratorioShadow() {
         </div>
 
         <div className={`bg-[#161b22] border rounded-xl p-3.5 ${validacaoU.validado ? 'border-[#00c853]/50' : 'border-gray-800'}`}>
-          <div className="text-sm font-bold text-white">Método U — Under 0.5 HT Frio 35'–36' (0x0 • Stake Virtual US$ 4,00)</div>
+          <div className="text-sm font-bold text-white">Método U — Under 0.5 HT Frio 35' (0x0 • Stake Virtual US$ 4,00)</div>
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 mt-3 text-[11px]">
             <div>
               <div className="text-gray-500">Entradas</div>

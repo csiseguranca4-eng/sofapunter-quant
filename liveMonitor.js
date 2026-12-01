@@ -12,7 +12,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import { supabase as supabaseApostas } from './lib/supabase.js';
-import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, lerEntradasShadow, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow } from './lib/shadowLab.js';
+import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, lerEntradasShadow, ligaBloqueadaShadowU, ODD_FALLBACK_U, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow } from './lib/shadowLab.js';
 import {
   BANCA_INICIAL_BRL,
   STAKE_METODO_F,
@@ -1925,6 +1925,8 @@ const alertasSniperEnviados = new Set();
 const alertasZebraEnviados = new Set();
 const alertasAbafaEnviados = new Set();
 const alertasMetodoFEnviados = new Set();
+const alertasMetodoUEnviados = new Set();
+const cachePressaoU = new Map();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
 const TETO_SNIPER_DIA = 6800;
@@ -2227,10 +2229,13 @@ function origemDoPedidoSniper(caminho) {
   return 'outros';
 }
 
-async function pedirApiSniper(caminho) {
+async function pedirApiSniper(caminho, opcoes = {}) {
   if (!reservarCotaSniper()) return null;
   try {
-    const corpo = await clienteApiSniper().pedir(caminho, { origem: origemDoPedidoSniper(caminho) });
+    const corpo = await clienteApiSniper().pedir(caminho, {
+      origem: origemDoPedidoSniper(caminho),
+      cacheMs: Number(opcoes.cacheMs) || 0
+    });
     if (!sincronizarConsumoSniper()) consumoSniper.total += 1;
     return corpo;
   } catch (erro) {
@@ -2473,6 +2478,24 @@ function ligaElegivelMetodoF(jogo) {
   if (ehTier1(jogo)) return true;
   if (ligaEuropaOuBrasil(jogo)) return true;
   return ligaPrioritariaMetodoF(jogo);
+}
+
+function ligaElegivelMetodoU(jogo) {
+  const liga = jogo?.liga || '';
+  if (ligaYouthUefa(liga) || deveIgnorarPartida(liga, jogo?.casa, jogo?.fora)) return false;
+  if (ligaBloqueadaShadowU(liga)) return false;
+  const id = Number(jogo?.idLiga);
+  if (IDS_LIGAS_OFICIAIS_F.has(id)) return true;
+  if (ehTier1(jogo)) return true;
+  return ligaEuropaOuBrasil(jogo);
+}
+
+function candidatoMetodoU(jogo) {
+  const status = String(jogo?.status || '').toUpperCase();
+  const minuto = Number(jogo?.minuto);
+  if (minuto !== 35 || (status !== '1H' && status !== 'LIVE')) return false;
+  if (Number(jogo?.golsCasa) !== 0 || Number(jogo?.golsFora) !== 0) return false;
+  return ligaElegivelMetodoU(jogo);
 }
 
 function bancaAtualMetodoF() {
@@ -2737,6 +2760,78 @@ async function lerOddAoVivoMetodoF(jogo) {
   return { odd: ODD_METODO_F, fonte: 'fallback' };
 }
 
+function temLinhaMeioGol(texto) {
+  return /(^|[^\d])0\.50?(?!\d)/.test(String(texto || '').toLowerCase().replace(',', '.'));
+}
+
+function mercadoUnder05HtAoVivo(nome) {
+  const texto = String(nome || '').toLowerCase();
+  if (/corner|card|booking|shot|yellow|player/.test(texto)) return false;
+  const primeiroTempo = /1st half|first half|1st|primeiro tempo|1º tempo|\b1h\b|half-time|halftime/.test(texto);
+  if (!primeiroTempo) return false;
+  return /under|over|goal|total/.test(texto);
+}
+
+function oddUnder05DoValor(item, linhaNoMercado) {
+  if (!item || item.suspended) return null;
+  const value = String(item.value || '');
+  if (!/under/i.test(value)) return null;
+  const handicap = item.handicap == null ? '' : String(item.handicap);
+  const linhaNoValor = temLinhaMeioGol(value) || temLinhaMeioGol(handicap);
+  const outraLinha = /\d/.test(`${value} ${handicap}`) && !linhaNoValor;
+  if (!linhaNoValor && !(linhaNoMercado && !outraLinha)) return null;
+  const odd = Number(item.odd);
+  return Number.isFinite(odd) && odd > 1 ? odd : null;
+}
+
+async function lerOddAoVivoMetodoU(jogo) {
+  try {
+    const corpo = await pedirApiSniper(`/odds/live?fixture=${jogo.id}`, { cacheMs: 60000 });
+    const oddsLista = Array.isArray(corpo?.response?.[0]?.odds) ? corpo.response[0].odds : [];
+    for (const mercado of oddsLista) {
+      if (!mercadoUnder05HtAoVivo(mercado?.name)) continue;
+      const linhaNoMercado = temLinhaMeioGol(mercado?.name);
+      const valores = Array.isArray(mercado?.values) ? mercado.values : [];
+      for (const item of valores) {
+        const lida = oddUnder05DoValor(item, linhaNoMercado);
+        if (lida == null || lida < 1.28 || lida > 2.10) continue;
+        return { odd: Number(lida.toFixed(2)), fonte: 'ao-vivo' };
+      }
+    }
+  } catch {
+    /* fallback 1.34 quando o feed ao vivo não tem Under 0.5 do 1º tempo */
+  }
+  return { odd: ODD_FALLBACK_U, fonte: 'fallback' };
+}
+
+function textoMetodoU(jogo, pressao, oddInfo) {
+  const xg = Number(pressao?.xgTotal);
+  const chutes = Number(pressao?.chutesTotal);
+  const odd = Number(oddInfo?.odd);
+  const oddTexto = Number.isFinite(odd) ? odd.toFixed(2) : ODD_FALLBACK_U.toFixed(2);
+  const origem = oddInfo?.fonte === 'ao-vivo' ? 'ao vivo' : 'fallback';
+  return [
+    "🧊 MÉTODO U — UNDER 0.5 HT (35')",
+    '',
+    `🏆 Liga: ${jogo.liga}`,
+    `⚽ Confronto: ${jogo.casa} x ${jogo.fora}`,
+    "📊 Placar: 0x0 (35')",
+    `🎯 xG total: ${Number.isFinite(xg) ? xg.toFixed(2) : '—'}`,
+    `🥅 Chutes no alvo: ${Number.isFinite(chutes) ? chutes : '—'}`,
+    `💰 Odd ao vivo: ${oddTexto} (${origem})`
+  ].join('\n');
+}
+
+async function pressaoMetodoU(jogo, agora) {
+  const salva = cachePressaoU.get(jogo.id);
+  if (salva && agora - salva.em < 120000) return salva.pressao;
+  const corpo = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`, { cacheMs: 120000 });
+  if (!corpo) return null;
+  const pressao = resumoPressao(corpo.response, jogo);
+  if (pressao) cachePressaoU.set(jogo.id, { em: agora, pressao });
+  return pressao || null;
+}
+
 async function registrarShadowF(jogo, pressao, oddInfo = null) {
   await shadowPronto;
   if (!qualificaShadowF(jogo, pressao)) return;
@@ -2794,16 +2889,23 @@ async function registrarShadowB(jogo, pressao) {
   gravarShadow();
 }
 
-async function registrarShadowU(jogo, pressao) {
+async function registrarShadowU(jogo, pressao, oddInfo = null) {
   await shadowPronto;
   if (!qualificaShadowU(jogo, pressao)) return;
   const livro = auditoriaShadow();
   if (livro.entradas.some((item) => item.metodo === 'U' && item.fixtureId === jogo.id)) return;
   const casa = Number(jogo.golsCasa);
   const fora = Number(jogo.golsFora);
-  const oddAoVivo = oddsPreJogoMap.get(jogo.id)?.oddUnder05Ht;
-  const odd = oddEntradaShadowU(oddAoVivo);
-  const oddLida = Number.isFinite(Number(oddAoVivo)) && odd === Number(Number(oddAoVivo).toFixed(2));
+  let odd;
+  let fonte;
+  if (oddInfo && Number.isFinite(Number(oddInfo.odd))) {
+    odd = oddEntradaShadowU(oddInfo.odd);
+    fonte = oddInfo.fonte === 'ao-vivo' && odd === Number(Number(oddInfo.odd).toFixed(2)) ? 'ao-vivo' : 'fallback';
+  } else {
+    const oddPre = oddsPreJogoMap.get(jogo.id)?.oddUnder05Ht;
+    odd = oddEntradaShadowU(oddPre);
+    fonte = Number.isFinite(Number(oddPre)) && odd === Number(Number(oddPre).toFixed(2)) ? 'ao-vivo' : 'fallback';
+  }
   livro.entradas.push({
     id: `U-${jogo.id}`,
     metodo: 'U',
@@ -2819,7 +2921,7 @@ async function registrarShadowU(jogo, pressao) {
     noAlvo: Number(pressao.chutesTotal),
     stake: 4,
     odd,
-    oddFonte: oddLida ? 'ao-vivo' : 'fallback',
+    oddFonte: fonte,
     status: 'aberta',
     lucro: null,
     placarIntervalo: null,
@@ -3129,6 +3231,7 @@ async function cicloSniperXG() {
   if (sniperEmCurso) return;
   sniperEmCurso = true;
   let qtdFiltrados = 0;
+  let varreduraU = 0;
   try {
     const api = clienteApiSniper();
     const daRede = !api.aoVivoEmCache();
@@ -3145,6 +3248,32 @@ async function cicloSniperXG() {
     const agora = Date.now();
     for (const jogo of jogos) {
       if (sniperLiberado(jogo)) qtdFiltrados += 1;
+    }
+    for (const [id, salvo] of cachePressaoU) {
+      if (agora - salvo.em > 10 * 60 * 1000) cachePressaoU.delete(id);
+    }
+    for (const jogo of jogos) {
+      if (!candidatoMetodoU(jogo) || alertasMetodoUEnviados.has(`U-${jogo.id}`)) continue;
+      varreduraU += 1;
+      try {
+        const pressaoU = await pressaoMetodoU(jogo, agora);
+        if (!pressaoU) break;
+        if (!qualificaShadowU(jogo, pressaoU)) continue;
+        const oddU = await lerOddAoVivoMetodoU(jogo);
+        try {
+          await registrarShadowU(jogo, pressaoU, oddU);
+        } catch (erro) {
+          console.warn(`[SHADOW] registro U ignorado: ${erro?.message || erro}`);
+        }
+        await dispararAlerta(
+          `U-${jogo.id}`,
+          alertasMetodoUEnviados,
+          textoMetodoU(jogo, pressaoU, oddU),
+          `[MÉTODO U] ${jogo.casa} x ${jogo.fora} 35' xG ${Number(pressaoU.xgTotal).toFixed(2)} odd ${oddU.odd} (${oddU.fonte})`
+        );
+      } catch (erro) {
+        console.warn(`[MÉTODO U] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+      }
     }
     const candidatosRadar = [];
     for (const jogo of jogos) {
@@ -3254,7 +3383,7 @@ async function cicloSniperXG() {
     const cota = saldoReal == null
       ? `${consumoSniper.total}/${TETO_SNIPER_DIA}`
       : `${consumoSniper.total} usadas, saldo ${saldoReal}`;
-    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Cota Sniper hoje: ${cota}`);
+    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Método U 35': ${varreduraU} | Cota Sniper hoje: ${cota}`);
   }
 }
 

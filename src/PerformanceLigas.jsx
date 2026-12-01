@@ -151,7 +151,7 @@ export default function PerformanceLigas({ apostas }) {
 
       <section className="bg-[#161b22] border border-gray-800 rounded-xl p-4">
         <h4 className="text-sm font-bold text-white">Desempenho real por método</h4>
-        <p className="text-[11px] text-gray-500 mt-1">Método F (Tiro Curto) fica separado do Abafa Final. A linha aparece mesmo sem jogo lançado.</p>
+        <p className="text-[11px] text-gray-500 mt-1">Método U (Under 0.5 HT 35') fica separado do Método F e do Abafa Final. A linha aparece mesmo sem jogo lançado.</p>
         {painel.metodos.length === 0 ? (
           <p className="text-xs text-gray-500 mt-4">Nenhuma entrada finalizada neste período.</p>
         ) : (
