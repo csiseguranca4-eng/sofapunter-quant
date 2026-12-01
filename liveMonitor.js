@@ -1949,6 +1949,30 @@ function diaSniper() {
   return `${ler('year')}-${ler('month')}-${ler('day')}`;
 }
 
+function relogioBrasilia(agora = new Date()) {
+  const partes = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    weekday: 'short',
+    hour: '2-digit',
+    hourCycle: 'h23'
+  }).formatToParts(agora);
+  const ler = (tipo) => partes.find((parte) => parte.type === tipo)?.value || '';
+  const hora = Number(ler('hour'));
+  return {
+    domingo: ler('weekday') === 'Sun',
+    hora: Number.isFinite(hora) ? hora : null
+  };
+}
+
+function domingoBrasilia(agora = new Date()) {
+  return relogioBrasilia(agora).domingo;
+}
+
+function madrugadaBrasilia(agora = new Date()) {
+  const { hora } = relogioBrasilia(agora);
+  return hora != null && hora >= 1 && hora < 7;
+}
+
 function tokenDoTelegramSniper() {
   if (tokenTelegramSniper) return tokenTelegramSniper;
   const doAmbiente = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
@@ -3202,6 +3226,24 @@ function pontuacaoPrioridadeRadar(jogo) {
   return 0;
 }
 
+function ligaPrincipalFila(jogo) {
+  if (IDS_LIGAS_OFICIAIS_F.has(Number(jogo?.idLiga))) return true;
+  if (ehTier1(jogo)) return true;
+  return ligaEuropaOuBrasil(jogo);
+}
+
+function compararFilaEstatisticas(a, b) {
+  const faixaA = ligaPrincipalFila(a) ? 1 : 0;
+  const faixaB = ligaPrincipalFila(b) ? 1 : 0;
+  if (faixaA !== faixaB) return faixaB - faixaA;
+  return pontuacaoPrioridadeRadar(b) - pontuacaoPrioridadeRadar(a);
+}
+
+function ordenarFilaEstatisticas(fila) {
+  if (!domingoBrasilia() || fila.length < 2) return fila;
+  return fila.slice().sort(compararFilaEstatisticas);
+}
+
 function ocuparRadar(jogo) {
   ligarRadarDia();
   radarExpandido.ids.add(jogo.id);
@@ -3252,8 +3294,12 @@ async function cicloSniperXG() {
     for (const [id, salvo] of cachePressaoU) {
       if (agora - salvo.em > 10 * 60 * 1000) cachePressaoU.delete(id);
     }
+    const filaU = [];
     for (const jogo of jogos) {
       if (!candidatoMetodoU(jogo) || alertasMetodoUEnviados.has(`U-${jogo.id}`)) continue;
+      filaU.push(jogo);
+    }
+    for (const jogo of ordenarFilaEstatisticas(filaU)) {
       varreduraU += 1;
       try {
         const pressaoU = await pressaoMetodoU(jogo, agora);
@@ -3281,7 +3327,11 @@ async function cicloSniperXG() {
       if (!ligaElegivelMetodoF(jogo)) continue;
       candidatosRadar.push(jogo);
     }
-    candidatosRadar.sort((a, b) => pontuacaoPrioridadeRadar(b) - pontuacaoPrioridadeRadar(a));
+    candidatosRadar.sort((a, b) => (
+      domingoBrasilia()
+        ? compararFilaEstatisticas(a, b)
+        : pontuacaoPrioridadeRadar(b) - pontuacaoPrioridadeRadar(a)
+    ));
     const admitidos = [];
     for (const jogo of candidatosRadar) {
       if (ocuparRadar(jogo)) admitidos.push(jogo);
@@ -3383,13 +3433,27 @@ async function cicloSniperXG() {
     const cota = saldoReal == null
       ? `${consumoSniper.total}/${TETO_SNIPER_DIA}`
       : `${consumoSniper.total} usadas, saldo ${saldoReal}`;
-    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Método U 35': ${varreduraU} | Cota Sniper hoje: ${cota}`);
+    const ritmoLive = madrugadaBrasilia() ? '180s' : '60s';
+    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Método U 35': ${varreduraU} | Ritmo live: ${ritmoLive} | Cota Sniper hoje: ${cota}`);
   }
 }
 
-const timerSniperXG = setInterval(() => {
-  cicloSniperXG().catch((erro) => {
-    console.warn(`[SNIPER] ciclo ignorado: ${erro?.message || erro}`);
-  });
-}, 60000);
-if (typeof timerSniperXG.unref === 'function') timerSniperXG.unref();
+const INTERVALO_CICLO_MS = 60000;
+const INTERVALO_MADRUGADA_MS = 180000;
+
+function intervaloCicloSniper(agora = new Date()) {
+  return madrugadaBrasilia(agora) ? INTERVALO_MADRUGADA_MS : INTERVALO_CICLO_MS;
+}
+
+function agendarCicloSniper() {
+  const timer = setTimeout(() => {
+    cicloSniperXG()
+      .catch((erro) => {
+        console.warn(`[SNIPER] ciclo ignorado: ${erro?.message || erro}`);
+      })
+      .finally(agendarCicloSniper);
+  }, intervaloCicloSniper());
+  if (typeof timer.unref === 'function') timer.unref();
+}
+
+agendarCicloSniper();
