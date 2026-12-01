@@ -11,7 +11,8 @@ import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
 import AuditoriaRoi from './AuditoriaRoi.jsx';
 import { MODOS_ENTRADA, avaliarStatusMensal, avisoStop, calcularProtocoloMensal, gravarModoProtocolo, lerModosProtocolo, modoEntrada } from './utils/gestaoSniperEngine.js';
-import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, STAKE_PADRAO, lerAportes, registrarAporteProtocolo } from './metodoBanca.js';
+import { APORTE_PROTOCOLO, BANCA_OPERACIONAL, CORTE_BANCA_MS, CORTE_REGISTRO_MS, INICIO_METODO, STAKE_PADRAO, combinarAportes, gravarAportes, lerAportes } from './metodoBanca.js';
+import RegistroAporte from './RegistroAporte.jsx';
 
 function nomesIguais(a, b) {
   const limpar = (valor) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -367,13 +368,19 @@ function ehSentinelaShadow(item) {
   return mercado === '__shadow_lab__' || jogo === '__shadow_lab__';
 }
 
+function ehAportePlanilha(item) {
+  const mercado = String(item?.market || item?.mercado || '');
+  const jogo = String(item?.match || item?.jogo || item?.partida || '');
+  return mercado === '__aporte__' || jogo === '__aporte__';
+}
+
 function listaDeApostas(valor) {
   const bruta = Array.isArray(valor) ? valor : (Array.isArray(valor?.bets) ? valor.bets : []);
-  return bruta.filter((item) => item && typeof item === 'object' && !ehSentinelaShadow(item));
+  return bruta.filter((item) => item && typeof item === 'object' && !ehSentinelaShadow(item) && !ehAportePlanilha(item));
 }
 
 function apostaDaNuvem(linha) {
-  if (!linha || typeof linha !== 'object' || ehSentinelaShadow(linha)) return null;
+  if (!linha || typeof linha !== 'object' || ehSentinelaShadow(linha) || ehAportePlanilha(linha)) return null;
   const statusBruto = String(linha.status || 'PENDING').toUpperCase();
   const status = statusBruto === 'PENDENTE' ? 'PENDING' : statusBruto;
   const odd = Number(linha.odd);
@@ -460,12 +467,30 @@ function apostaContaNaBanca(aposta) {
   return Boolean(dia) && dia >= INICIO_METODO;
 }
 
-function bancaConsolidada(apostas) {
+async function pedirAporte(caminho, opcoes) {
+  const destinos = [`${API_BASE}${caminho}`];
+  if (emLocal() && !import.meta.env.VITE_API_URL) destinos.push(apiUrl(caminho));
+  let ultimo = 'A nuvem não confirmou o aporte.';
+  for (const destino of destinos) {
+    try {
+      const resp = await fetch(destino, opcoes);
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data?.success) return { ok: true, data };
+      ultimo = data?.message || ultimo;
+    } catch (erro) {
+      ultimo = erro?.message || ultimo;
+    }
+  }
+  return { ok: false, message: ultimo };
+}
+
+function bancaConsolidada(apostas, listaAportes) {
   const lucro = (Array.isArray(apostas) ? apostas : [])
     .filter(apostaContaNaBanca)
     .reduce((total, aposta) => total + entryNetProfit(aposta), 0);
-  const aportes = lerAportes().reduce((total, item) => total + (Number(item.valor) || 0), 0);
-  return roundMoney(BANCA_OPERACIONAL + lucro + aportes);
+  const origem = Array.isArray(listaAportes) ? listaAportes : lerAportes();
+  const totalAportes = origem.reduce((total, item) => total + (Number(item.valor) || 0), 0);
+  return roundMoney(BANCA_OPERACIONAL + lucro + totalAportes);
 }
 
 function signedGrowth(value) {
@@ -960,6 +985,26 @@ export default function App() {
           throw new Error(data?.message || 'Resposta inválida da planilha.');
         }
         const remotas = listaDeApostas(data);
+        if (Array.isArray(data.aportes)) {
+          const fundidos = combinarAportes(data.aportes, lerAportes());
+          gravarAportes(fundidos);
+          if (ativo) setAportes(fundidos);
+          const pendentes = fundidos.filter((item) => !/^\d+$/.test(String(item.id)));
+          for (const item of pendentes) {
+            const enviado = await pedirAporte('/api/aportes', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ valor: item.valor, nota: item.nota })
+            });
+            if (!ativo || !enviado.ok || !enviado.data?.aporte) continue;
+            setAportes((atual) => {
+              const semLocal = (atual || []).filter((linha) => String(linha.id) !== String(item.id));
+              const proximos = combinarAportes([enviado.data.aporte], semLocal);
+              gravarAportes(proximos);
+              return proximos;
+            });
+          }
+        }
         remotoAplicado = true;
         aplicar(remotas, true);
         try {
@@ -1248,6 +1293,13 @@ export default function App() {
         });
         const data = await resp.json();
         if (!ativo || !resp.ok || !Array.isArray(data?.bets)) return;
+        if (Array.isArray(data.aportes)) {
+          setAportes((atual) => {
+            const proximos = combinarAportes(data.aportes, atual);
+            gravarAportes(proximos);
+            return proximos;
+          });
+        }
         const remotas = listaDeApostas(data).map((aposta) => ({
           ...aposta,
           date: dataCalendarioLocal(aposta.date || aposta.created_at)
@@ -2096,18 +2148,25 @@ export default function App() {
     };
   }, [sheetBets, currentMonthKey, aportes]);
 
+  const bancaExibida = useMemo(
+    () => bancaConsolidada(sheetBets, aportes),
+    [sheetBets, aportes]
+  );
+  useEffect(() => {
+    setCurrentBankroll(bancaExibida);
+  }, [bancaExibida]);
   const bancaInicialMes = monthLedger.months[currentMonthKey]?.initial ?? BANCA_OPERACIONAL;
   const lucroMes = monthLedger.months[currentMonthKey]?.profit || 0;
-  const regraStake = calcularProtocoloMensal(bancaInicialMes);
+  const regraStake = calcularProtocoloMensal(bancaExibida);
   const statusMes = avaliarStatusMensal({
     bancaInicialMes,
     bancaAtual: bancaInicialMes + lucroMes,
-    aporteJaRealizadoNoMes: aportes.some((item) => item.mes === currentMonthKey)
+    aporteJaRealizadoNoMes: aportes.some((item) => item.mes === currentMonthKey && /cdb/i.test(String(item.nota || '')))
   });
   const protocoloMes = {
     mes: currentMonthKey,
     bancaInicialMes,
-    bancaAtual: monthLedger.months[currentMonthKey]?.final ?? BANCA_OPERACIONAL,
+    bancaAtual: bancaExibida,
     lucroMes,
     fase: regraStake.fase,
     percentual: regraStake.percentual,
@@ -2123,11 +2182,43 @@ export default function App() {
     percentual: regraStake.percentual,
     legenda: regraStake.legenda
   };
-  const registrarAporteInter = () => {
+  const incluirAporteNaLista = (aporte) => {
+    setAportes((atual) => {
+      const proximos = combinarAportes([aporte], atual);
+      gravarAportes(proximos);
+      return proximos;
+    });
+  };
+  const confirmarAporteManual = async ({ valor, nota }) => {
+    const enviado = await pedirAporte('/api/aportes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ valor, nota })
+    });
+    if (!enviado.ok || !enviado.data?.aporte) return { ok: false, message: enviado.message };
+    incluirAporteNaLista(enviado.data.aporte);
+    return { ok: true };
+  };
+  const excluirAporteManual = async (item) => {
+    const id = String(item?.id || '');
+    if (/^\d+$/.test(id)) {
+      const enviado = await pedirAporte(`/api/aportes/${id}`, { method: 'DELETE' });
+      if (!enviado.ok) return { ok: false, message: enviado.message };
+    }
+    setAportes((atual) => {
+      const proximos = (atual || []).filter((linha) => String(linha.id) !== id);
+      gravarAportes(proximos);
+      return proximos;
+    });
+    return { ok: true };
+  };
+  const registrarAporteInter = async () => {
     if (!statusMes.podeAportar) return;
-    const salvos = registrarAporteProtocolo(protocoloMes.mes, APORTE_PROTOCOLO);
-    setAportes(salvos);
-    setCurrentBankroll(bancaConsolidada(sheetBets));
+    const enviado = await confirmarAporteManual({
+      valor: APORTE_PROTOCOLO,
+      nota: 'Aporte condicionado CDB'
+    });
+    if (!enviado.ok) alert(enviado.message || 'Não foi possível registrar o aporte CDB.');
   };
 
   const selectedMonthKey = profitSelectValue === 'CURRENT' ? currentMonthKey : profitSelectValue;
@@ -2432,8 +2523,8 @@ export default function App() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="bg-[#161b22] border border-gray-800 rounded-xl p-3.5">
             <div className="text-[11px] text-gray-400 font-medium uppercase tracking-wider">Banca Atual</div>
-            <div className="text-xl font-bold text-white mt-1">R$ {currentBankroll.toFixed(2).replace('.', ',')}</div>
-            <div className="text-[10px] text-[#00c853] font-semibold mt-0.5">Banca inicial: R$ {BANCA_OPERACIONAL.toFixed(2).replace('.', ',')} · Stake do mês: R$ {regraStake.stakeCongelada.toFixed(2).replace('.', ',')} (2%)</div>
+            <div className="text-xl font-bold text-white mt-1">R$ {bancaExibida.toFixed(2).replace('.', ',')}</div>
+            <div className="text-[10px] text-[#00c853] font-semibold mt-0.5">Banca inicial: R$ {BANCA_OPERACIONAL.toFixed(2).replace('.', ',')} · Stake sugerida: R$ {regraStake.stakeCongelada.toFixed(2).replace('.', ',')} (2%)</div>
             <div className="text-[10px] text-gray-400 mt-1">
               Método F (fase BRL): seq. máx. <span className="text-[#00c853] font-semibold">{streakMetodoF.maxSequenciaGreen}G</span>
               {' · '}
@@ -2873,6 +2964,11 @@ export default function App() {
         {/* ABA 2: PLANILHA DIÁRIA */}
         {activeTab === 'sheet' && (
           <div className="mt-5">
+            <RegistroAporte
+              aportes={aportes}
+              onConfirmar={confirmarAporteManual}
+              onExcluir={excluirAporteManual}
+            />
             <div className="bg-[#161b22] border border-gray-800 rounded-xl p-4 mb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <div>

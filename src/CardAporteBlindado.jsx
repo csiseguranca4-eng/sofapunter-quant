@@ -10,19 +10,28 @@ export default function CardAporteBlindado({
   aportes = [],
   onRegistrarAporte
 }) {
-  const [comAporte, setComAporte] = useState(true);
+  const [aporteMensalTexto, setAporteMensalTexto] = useState('22');
+  const [jurosTexto, setJurosTexto] = useState('8');
   const inicial = Number(bancaInicialMes) || 0;
   const lucro = Number.isFinite(Number(lucroMes)) ? Number(lucroMes) : (Number(bancaAtual) || 0) - inicial;
-  const jaRegistrado = aportes.some((item) => item.mes === mes);
+  const jaRegistrado = aportes.some((item) => item.mes === mes && /cdb/i.test(String(item.nota || '')));
   const status = avaliarStatusMensal({
     bancaInicialMes: inicial,
     bancaAtual: inicial + lucro,
     aporteJaRealizadoNoMes: jaRegistrado
   });
+  const aporteMensal = Number(String(aporteMensalTexto).replace(',', '.'));
+  const jurosPercentual = Number(String(jurosTexto).replace(',', '.'));
   const trajetoria = useMemo(
-    () => simularTrajetoria5k(bancaAtual, comAporte),
-    [bancaAtual, comAporte]
+    () => simularTrajetoria5k(bancaAtual, {
+      aporteMensal: Number.isFinite(aporteMensal) ? aporteMensal : 0,
+      taxaMensal: Number.isFinite(jurosPercentual) ? jurosPercentual / 100 : 0.08
+    }),
+    [bancaAtual, aporteMensal, jurosPercentual]
   );
+  const jurosRotulo = Number.isFinite(jurosPercentual)
+    ? `${jurosPercentual}`.replace('.', ',')
+    : '8';
   const progresso = status.lucroAlvo > 0
     ? Math.max(0, Math.min(1, status.lucroMes / status.lucroAlvo))
     : 0;
@@ -55,44 +64,56 @@ export default function CardAporteBlindado({
         </article>
 
       <article className="bg-slate-950 border border-slate-800 rounded-xl p-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex flex-col gap-3">
           <div>
             <h3 className="text-sm font-bold text-white">
               Simulador Rumo aos R$ 5.000
               {trajetoria.totalMeses > 0 ? ` · ${trajetoria.totalMeses} meses` : ''}
             </h3>
-            <p className="text-[11px] text-slate-400 mt-1">Juros de +8% ao mês a partir da banca atual.</p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Parte da banca atual de {reais(bancaAtual)}. Juros de +{jurosRotulo}% ao mês, com o aporte mensal digitado.
+            </p>
           </div>
-          <div className="flex rounded-lg border border-slate-800 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setComAporte(true)}
-              className={`min-h-[42px] px-3 text-xs font-bold ${comAporte ? 'bg-emerald-400 text-slate-950' : 'bg-slate-900 text-slate-300'}`}
-            >
-              Com Aporte (+R$ {APORTE_PROTOCOLO}/mês)
-            </button>
-            <button
-              type="button"
-              onClick={() => setComAporte(false)}
-              className={`min-h-[42px] px-3 text-xs font-bold ${comAporte ? 'bg-slate-900 text-slate-300' : 'bg-sky-400 text-slate-950'}`}
-            >
-              Sem Aporte (R$ 0/mês)
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <label className="block text-[11px] text-slate-400">
+              Aporte mensal estimado (R$)
+              <input
+                inputMode="decimal"
+                aria-label="Aporte mensal estimado (R$)"
+                value={aporteMensalTexto}
+                onChange={(event) => setAporteMensalTexto(event.target.value)}
+                placeholder="0"
+                className="mt-1 w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-lg px-3 text-sm text-white outline-none"
+              />
+            </label>
+            <label className="block text-[11px] text-slate-400">
+              Meta de juros mensal (%)
+              <input
+                inputMode="decimal"
+                aria-label="Meta de juros mensal (%)"
+                value={jurosTexto}
+                onChange={(event) => setJurosTexto(event.target.value)}
+                placeholder="8"
+                className="mt-1 w-full min-h-[42px] bg-slate-900 border border-slate-700 rounded-lg px-3 text-sm text-white outline-none"
+              />
+            </label>
           </div>
         </div>
-        {trajetoria.totalMeses == null ? (
+        {trajetoria.semProgresso ? (
+          <p className="text-xs text-amber-300 mt-3">Com esses juros e esse aporte a banca não chega em R$ 5.000.</p>
+        ) : trajetoria.totalMeses == null ? (
           <p className="text-xs text-slate-400 mt-3">Sem banca positiva para projetar.</p>
         ) : trajetoria.totalMeses === 0 ? (
           <p className="text-xs text-emerald-300 mt-3">A banca já passou de R$ 5.000.</p>
         ) : (
-          <div className="overflow-x-auto mt-3">
+          <div className="overflow-auto mt-3 max-h-[420px]">
             <table className="w-full min-w-[520px] text-left text-xs">
-              <thead>
+              <thead className="sticky top-0 bg-slate-950">
                 <tr className="text-slate-400 border-b border-slate-800">
                   <th className="py-2 pr-3 font-semibold">Marco</th>
                   <th className="py-2 pr-3 font-semibold text-right">Banca Projetada</th>
                   <th className="py-2 pr-3 font-semibold text-right">Stake do mês</th>
-                  <th className="py-2 font-semibold text-right">Lucro +8%</th>
+                  <th className="py-2 font-semibold text-right">Lucro +{jurosRotulo}%</th>
                 </tr>
               </thead>
               <tbody>

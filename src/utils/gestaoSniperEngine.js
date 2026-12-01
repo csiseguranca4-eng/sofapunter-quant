@@ -2,7 +2,6 @@ const META_BANCA = 5000;
 const APORTE_MENSAL = 22;
 const TAXA_MENSAL = 0.08;
 const LIMITE_CLIQUES = 30;
-const MARCOS = [1, 6, 12, 24, 32, 36, 48, 55];
 export const DATA_INICIO_CICLO_OFICIAL = '2026-11-28';
 
 export const MODOS_ENTRADA = {
@@ -145,18 +144,25 @@ export function avaliarStatusMensal({
   };
 }
 
-export function simularTrajetoria5k(bancaAtual, comAporte) {
+export function simularTrajetoria5k(bancaAtual, opcoes = false) {
   let banca = Number(bancaAtual) || 0;
-  if (banca >= META_BANCA) return { totalMeses: 0, marcos: [] };
-  if (!(banca > 0)) return { totalMeses: null, marcos: [] };
+  const legado = typeof opcoes === 'boolean' || opcoes == null;
+  const aporteInformado = legado ? (opcoes ? APORTE_MENSAL : 0) : Number(opcoes.aporteMensal);
+  const taxaInformada = legado ? TAXA_MENSAL : Number(opcoes.taxaMensal);
+  const aporte = Number.isFinite(aporteInformado) ? aporteInformado : 0;
+  const taxa = Number.isFinite(taxaInformada) ? taxaInformada : TAXA_MENSAL;
+  if (banca >= META_BANCA) return { totalMeses: 0, marcos: [], semProgresso: false, taxa, aporte };
+  if (!(banca > 0)) return { totalMeses: null, marcos: [], semProgresso: false, taxa, aporte };
 
-  const aporte = comAporte ? APORTE_MENSAL : 0;
   const historico = [];
   let mes = 0;
   while (banca < META_BANCA && mes < 600) {
+    const lucroMensal = banca * taxa;
+    if (!(lucroMensal + aporte > 0.004)) {
+      return { totalMeses: null, marcos: [], semProgresso: true, taxa, aporte };
+    }
     mes += 1;
     const protocolo = calcularProtocoloMensal(banca);
-    const lucroMensal = banca * TAXA_MENSAL;
     banca += lucroMensal + aporte;
     historico.push({
       mes,
@@ -167,10 +173,11 @@ export function simularTrajetoria5k(bancaAtual, comAporte) {
     });
   }
 
-  const visiveis = new Set(MARCOS.filter((marco) => marco <= mes));
-  visiveis.add(mes);
   return {
-    totalMeses: mes,
-    marcos: historico.filter((linha) => visiveis.has(linha.mes))
+    totalMeses: banca >= META_BANCA ? mes : null,
+    marcos: historico,
+    semProgresso: banca < META_BANCA,
+    taxa,
+    aporte
   };
 }

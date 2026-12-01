@@ -309,9 +309,74 @@ function fixtureNumerico(valor) {
   return Number.isSafeInteger(numero) && numero > 0 ? numero : null;
 }
 
+const MERCADO_APORTE = '__aporte__';
+
+function ehLinhaAporte(linha) {
+  const mercado = String(linha?.mercado || linha?.market || '');
+  const jogo = String(linha?.jogo || linha?.match || linha?.partida || '');
+  return mercado === MERCADO_APORTE || jogo === MERCADO_APORTE;
+}
+
+function aporteDaLinha(linha) {
+  if (!ehLinhaAporte(linha)) return null;
+  const valor = Number(linha?.stake ?? linha?.lucro ?? linha?.valor);
+  if (!(valor > 0)) return null;
+  const notaBruta = String(linha?.jogo || linha?.match || '').trim();
+  const nota = !notaBruta || notaBruta === 'Aporte na banca' || notaBruta === MERCADO_APORTE ? '' : notaBruta;
+  const em = String(linha?.created_at || linha?.em || new Date().toISOString());
+  const data = diaSaoPaulo(em) || em.slice(0, 10);
+  const mes = /^\d{4}-\d{2}-\d{2}$/.test(data) ? data.slice(0, 7) : '';
+  if (!mes) return null;
+  return {
+    id: linha?.id != null ? String(linha.id) : '',
+    valor: Math.round(valor * 100) / 100,
+    nota,
+    em,
+    data,
+    mes
+  };
+}
+
+async function listarAportesBanca() {
+  const linhas = await lerTabelaPlanilha(TABELA_APOSTAS);
+  return linhas.map(aporteDaLinha).filter(Boolean);
+}
+
+async function registrarAporteBanca(corpo) {
+  const quantia = Math.round(Number(String(corpo?.valor ?? corpo?.stake ?? '').replace(',', '.')) * 100) / 100;
+  if (!(quantia > 0)) throw new Error('Informe um valor de aporte maior que zero.');
+  const nota = String(corpo?.nota || corpo?.observacao || '').trim().replace(/\s+/g, ' ').slice(0, 180);
+  const campos = {
+    jogo: nota || 'Aporte na banca',
+    mercado: MERCADO_APORTE,
+    status: 'PENDENTE',
+    stake: quantia,
+    lucro: quantia,
+    odd: null,
+    metricas_resumo: { tipo: 'aporte', nota, valor: quantia }
+  };
+  const gravada = await inserirLinhaAposta(campos);
+  return aporteDaLinha({
+    ...campos,
+    id: gravada?.id,
+    created_at: new Date().toISOString()
+  });
+}
+
+async function excluirAporteBanca(id) {
+  const numero = Number(id);
+  if (!Number.isSafeInteger(numero) || numero <= 0) throw new Error('Aporte inválido.');
+  const lido = await supabase.from(TABELA_APOSTAS).select('id, mercado, jogo').eq('id', numero).maybeSingle();
+  if (lido.error) throw new Error(lido.error.message);
+  if (!ehLinhaAporte(lido.data)) throw new Error('Esse registro não é um aporte.');
+  const apagado = await supabase.from(TABELA_APOSTAS).delete().eq('id', numero);
+  if (apagado.error) throw new Error(apagado.error.message);
+  return true;
+}
+
 function linhaParaPlanilha(linha) {
   if (!linha || typeof linha !== 'object') return null;
-  if (ehSentinelaShadow(linha)) return null;
+  if (ehSentinelaShadow(linha) || ehLinhaAporte(linha)) return null;
   const jogo = linha.jogo || linha.partida || linha.match || '';
   const mercado = linha.mercado || linha.market || '';
   if (!jogo && !mercado) return null;
@@ -553,8 +618,9 @@ app.get(comESemApi('/api/saved-data'), async (req, res) => {
     const raw = fs.readFileSync(DB_FILE, 'utf-8');
     arquivo = JSON.parse(raw || '{"bets":[],"bankroll":100}');
   } catch (_) { /* o livro em disco pode ainda não existir */ }
-  const locais = Array.isArray(arquivo.bets) ? arquivo.bets : [];
+  const locais = (Array.isArray(arquivo.bets) ? arquivo.bets : []).filter((aposta) => !ehLinhaAporte(aposta));
   let nuvem = [];
+  let aportes = [];
   try {
     nuvem = await Promise.race([
       apostasDaNuvem(),
@@ -562,6 +628,11 @@ app.get(comESemApi('/api/saved-data'), async (req, res) => {
     ]);
   } catch (erro) {
     console.warn(`[planilha] nuvem indisponível: ${erro?.message || erro}`);
+  }
+  try {
+    aportes = await listarAportesBanca();
+  } catch (erro) {
+    console.warn(`[aportes] leitura: ${erro?.message || erro}`);
   }
   const statusPlanilha = (aposta) => {
     const bruto = String(aposta?.status || '').toUpperCase();
@@ -598,8 +669,26 @@ app.get(comESemApi('/api/saved-data'), async (req, res) => {
   const soNoArquivo = nuvem.length
     ? locais.filter((aposta) => !vistas.has(`${chavePlanilha(aposta)}|${statusPlanilha(aposta)}`))
     : locais;
-  const bets = [...daTabela, ...soNoArquivo].sort(ordenarPlanilha);
-  res.json({ success: true, bets, bankroll: arquivo.bankroll || 100 });
+  const bets = [...daTabela, ...soNoArquivo].filter((aposta) => !ehLinhaAporte(aposta)).sort(ordenarPlanilha);
+  res.json({ success: true, bets, aportes, bankroll: arquivo.bankroll || 100 });
+});
+
+app.post(comESemApi('/api/aportes'), async (req, res) => {
+  try {
+    const aporte = await registrarAporteBanca(req.body || {});
+    res.json({ success: true, aporte });
+  } catch (erro) {
+    res.status(400).json({ success: false, message: erro.message });
+  }
+});
+
+app.delete(comESemApi('/api/aportes/:id'), async (req, res) => {
+  try {
+    await excluirAporteBanca(req.params.id);
+    res.json({ success: true });
+  } catch (erro) {
+    res.status(400).json({ success: false, message: erro.message });
+  }
 });
 
 app.post(comESemApi('/api/apostas/registrar'), async (req, res) => {

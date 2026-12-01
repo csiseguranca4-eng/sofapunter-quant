@@ -88,21 +88,55 @@ export const META_PROTOCOLO = 5000;
 const CHAVE_APORTES = 'sp_protocolo_aportes';
 const CHAVE_CORTE_BANCA = 'sp_banca_corte';
 
+export function normalizarAporte(item) {
+  const valor = Math.round((Number(item?.valor) || 0) * 100) / 100;
+  const em = String(item?.em || item?.created_at || '');
+  const dataBruta = String(item?.data || em).slice(0, 10);
+  const data = /^\d{4}-\d{2}-\d{2}$/.test(dataBruta) ? dataBruta : '';
+  const mesFonte = String(item?.mes || data).slice(0, 7);
+  const mes = /^\d{4}-\d{2}$/.test(mesFonte) ? mesFonte : '';
+  if (!(valor > 0) || !mes) return null;
+  return {
+    id: String(item?.id || `aporte_${mes}_${em || valor}`),
+    mes,
+    valor,
+    em,
+    nota: String(item?.nota || '').trim(),
+    data
+  };
+}
+
 function lerAportesSalvos() {
   try {
     const lista = JSON.parse(localStorage.getItem(CHAVE_APORTES) || '[]');
     if (!Array.isArray(lista)) return [];
-    return lista
-      .filter((item) => item && /^\d{4}-\d{2}$/.test(String(item.mes)) && Number(item.valor) > 0)
-      .map((item) => ({
-        id: String(item.id || `aporte_${item.mes}`),
-        mes: String(item.mes),
-        valor: Math.round(Number(item.valor) * 100) / 100,
-        em: String(item.em || '')
-      }));
+    return lista.map(normalizarAporte).filter(Boolean);
   } catch {
     return [];
   }
+}
+
+export function gravarAportes(lista) {
+  const limpa = (Array.isArray(lista) ? lista : []).map(normalizarAporte).filter(Boolean);
+  try {
+    localStorage.setItem(CHAVE_APORTES, JSON.stringify(limpa));
+  } catch {
+    /* o navegador pode bloquear o storage */
+  }
+  return limpa;
+}
+
+export function combinarAportes(nuvem, locais) {
+  const base = (Array.isArray(nuvem) ? nuvem : []).map(normalizarAporte).filter(Boolean);
+  const extras = (Array.isArray(locais) ? locais : []).map(normalizarAporte).filter(Boolean).filter((item) => {
+    if (base.some((outro) => String(outro.id) === String(item.id))) return false;
+    return !base.some((outro) => (
+      outro.mes === item.mes
+      && outro.nota === item.nota
+      && Math.abs(outro.valor - item.valor) < 0.001
+    ));
+  });
+  return [...base, ...extras].sort((a, b) => String(b.em).localeCompare(String(a.em)) || String(b.id).localeCompare(String(a.id)));
 }
 
 export function sincronizarBancaLayback() {
@@ -137,8 +171,15 @@ export function registrarAporteProtocolo(mes, valor = APORTE_PROTOCOLO) {
   const lista = lerAportes();
   const quantia = Math.round((Number(valor) || APORTE_PROTOCOLO) * 100) / 100;
   if (!/^\d{4}-\d{2}$/.test(chave) || !(quantia > 0) || lista.some((item) => item.mes === chave)) return lista;
-  const salva = [...lista, { id: `aporte_${chave}`, mes: chave, valor: quantia, em: new Date().toISOString() }];
-  localStorage.setItem(CHAVE_APORTES, JSON.stringify(salva));
+  const salva = [...lista, {
+    id: `aporte_${chave}_${Date.now()}`,
+    mes: chave,
+    valor: quantia,
+    nota: 'Aporte condicionado CDB',
+    em: new Date().toISOString(),
+    data: new Date().toISOString().slice(0, 10)
+  }];
+  gravarAportes(salva);
   return salva;
 }
 
