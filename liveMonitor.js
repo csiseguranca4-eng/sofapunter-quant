@@ -2496,7 +2496,59 @@ function ligaPrioritariaMetodoF(jogo) {
   return laLiga && !nome.includes('2') && !nome.includes('segunda');
 }
 
+const ALIAS_PAIS_TIER1 = new Map([
+  ['espana', 'spain'],
+  ['espanha', 'spain'],
+  ['alemanha', 'germany'],
+  ['deutschland', 'germany'],
+  ['inglaterra', 'england'],
+  ['italia', 'italy'],
+  ['franca', 'france'],
+  ['holanda', 'netherlands'],
+  ['belgica', 'belgium'],
+  ['suica', 'switzerland'],
+  ['turquia', 'turkey'],
+  ['grecia', 'greece'],
+  ['escocia', 'scotland'],
+  ['portugal', 'portugal']
+]);
+
+function paisTier1(pais) {
+  const rotulo = rotuloRadar(pais);
+  if (PAISES_TIER1.has(rotulo)) return true;
+  const alias = ALIAS_PAIS_TIER1.get(rotulo);
+  return Boolean(alias && PAISES_TIER1.has(alias));
+}
+
+function nomeDeBaseOuAmador(nome) {
+  return /\b(u17|u18|u19|u20|u21|u23|youth|juvenil|junior|juniors|amateur|amador|primavera|reserve|reserves|reserva|academy)\b/.test(nome);
+}
+
+function copaNacionalTier1(jogo) {
+  const liga = jogo?.liga || '';
+  if (ligaYouthUefa(liga) || deveIgnorarPartida(liga, jogo?.casa, jogo?.fora)) return false;
+  const nome = rotuloRadar(liga);
+  if (nomeDeBaseOuAmador(nome)) return false;
+  const id = Number(jogo?.idLiga);
+  if ([143, 45, 48, 137, 529, 66].includes(id)) return true;
+  if (
+    nome.includes('copa del rey')
+    || nome.includes('dfb pokal')
+    || /\bfa cup\b/.test(nome)
+    || nome.includes('efl cup')
+    || nome.includes('carabao')
+    || nome.includes('coppa italia')
+    || nome.includes('coupe de france')
+  ) return true;
+  if (nome === 'cup' || nome === 'cups') return false;
+  if (!paisTier1(jogo?.pais) && !ehTier1(jogo)) return false;
+  return /\b(copa|pokal|coupe|coppa|taca|cup)\b/.test(nome);
+}
+
 function ligaElegivelMetodoF(jogo) {
+  const liga = jogo?.liga || '';
+  if (!ligaYouthUefa(liga) && (deveIgnorarPartida(liga, jogo?.casa, jogo?.fora) || nomeDeBaseOuAmador(rotuloRadar(liga)))) return false;
+  if (copaNacionalTier1(jogo)) return true;
   const id = Number(jogo?.idLiga);
   if (IDS_LIGAS_OFICIAIS_F.has(id)) return true;
   if (ehTier1(jogo)) return true;
@@ -2506,7 +2558,8 @@ function ligaElegivelMetodoF(jogo) {
 
 function ligaElegivelMetodoU(jogo) {
   const liga = jogo?.liga || '';
-  if (ligaYouthUefa(liga) || deveIgnorarPartida(liga, jogo?.casa, jogo?.fora)) return false;
+  if (ligaYouthUefa(liga) || deveIgnorarPartida(liga, jogo?.casa, jogo?.fora) || nomeDeBaseOuAmador(rotuloRadar(liga))) return false;
+  if (copaNacionalTier1(jogo)) return true;
   if (ligaBloqueadaShadowU(liga)) return false;
   const id = Number(jogo?.idLiga);
   if (IDS_LIGAS_OFICIAIS_F.has(id)) return true;
@@ -2517,7 +2570,7 @@ function ligaElegivelMetodoU(jogo) {
 function candidatoMetodoU(jogo) {
   const status = String(jogo?.status || '').toUpperCase();
   const minuto = Number(jogo?.minuto);
-  if (minuto !== 35 || (status !== '1H' && status !== 'LIVE')) return false;
+  if (minuto < 34 || minuto > 36 || (status !== '1H' && status !== 'LIVE')) return false;
   if (Number(jogo?.golsCasa) !== 0 || Number(jogo?.golsFora) !== 0) return false;
   return ligaElegivelMetodoU(jogo);
 }
@@ -2834,12 +2887,14 @@ function textoMetodoU(jogo, pressao, oddInfo) {
   const odd = Number(oddInfo?.odd);
   const oddTexto = Number.isFinite(odd) ? odd.toFixed(2) : ODD_FALLBACK_U.toFixed(2);
   const origem = oddInfo?.fonte === 'ao-vivo' ? 'ao vivo' : 'fallback';
+  const minuto = Number(jogo?.minuto);
+  const minutoTexto = Number.isFinite(minuto) ? String(minuto) : '34–36';
   return [
-    "🧊 MÉTODO U — UNDER 0.5 HT (35')",
+    `🧊 MÉTODO U — UNDER 0.5 HT (${minutoTexto}')`,
     '',
     `🏆 Liga: ${jogo.liga}`,
     `⚽ Confronto: ${jogo.casa} x ${jogo.fora}`,
-    "📊 Placar: 0x0 (35')",
+    `📊 Placar: 0x0 (${minutoTexto}')`,
     `🎯 xG total: ${Number.isFinite(xg) ? xg.toFixed(2) : '—'}`,
     `🥅 Chutes no alvo: ${Number.isFinite(chutes) ? chutes : '—'}`,
     `💰 Odd ao vivo: ${oddTexto} (${origem})`
@@ -3269,6 +3324,90 @@ function podeEstatistica(jogo, agora) {
   return agora - ultimo >= (janelaF ? 55000 : COOLDOWN_ESTATISTICA_MS);
 }
 
+function logFiltroDescarte(jogo, motivo, pressao = null, usarXgEstimado = false) {
+  const xg = pressao ? (usarXgEstimado ? xgParaMetodoF(pressao) : Number(pressao.xgTotal)) : null;
+  const chutes = pressao ? Number(pressao.chutesTotal) : null;
+  const xgTexto = Number.isFinite(xg) ? xg.toFixed(2) : '—';
+  const chutesTexto = Number.isFinite(chutes) ? String(chutes) : '—';
+  console.log(`[FILTRO] ${jogo.casa} x ${jogo.fora} (${jogo.liga}) | min: ${jogo.minuto} | placar: ${jogo.golsCasa}-${jogo.golsFora} | xG: ${xgTexto} | chutes: ${chutesTexto} | motivo: ${motivo}`);
+}
+
+function jogoDeLigaMonitorada(jogo) {
+  if (IDS_LIGAS_OFICIAIS_F.has(Number(jogo?.idLiga))) return true;
+  if (ehTier1(jogo) || paisTier1(jogo?.pais)) return true;
+  const nome = rotuloRadar(jogo?.liga);
+  return nome.includes('copa del rey')
+    || nome.includes('dfb pokal')
+    || /\bfa cup\b/.test(nome)
+    || nome.includes('efl cup')
+    || nome.includes('carabao')
+    || nome.includes('coppa italia')
+    || nome.includes('coupe de france');
+}
+
+function motivoBarreiraLiga(jogo, metodo) {
+  if (deveIgnorarPartida(jogo?.liga, jogo?.casa, jogo?.fora) || ligaYouthUefa(jogo?.liga) || nomeDeBaseOuAmador(rotuloRadar(jogo?.liga))) {
+    return 'base/amador';
+  }
+  if (metodo === 'U' && ligaBloqueadaShadowU(jogo?.liga)) return 'liga bloqueada no Método U';
+  return 'fora da elegibilidade de liga/Tier 1';
+}
+
+function motivosForaMetodoU(jogo, pressao) {
+  const motivos = [];
+  const status = String(jogo?.status || '').toUpperCase();
+  if (status !== '1H' && status !== 'LIVE') motivos.push(`status ${status || '—'} fora do 1º tempo`);
+  if (Number(jogo?.golsCasa) !== 0 || Number(jogo?.golsFora) !== 0) motivos.push('placar fora de 0x0');
+  if (!pressao) return motivos;
+  const xg = Number(pressao.xgTotal);
+  const chutes = Number(pressao.chutesTotal);
+  if (!Number.isFinite(xg)) motivos.push('xG indisponível');
+  else if (xg < 0.01) motivos.push(`xG ${xg.toFixed(2)} < 0.01`);
+  else if (xg > 0.45) motivos.push(`xG ${xg.toFixed(2)} > 0.45`);
+  if (!Number.isFinite(chutes) || chutes > 1) motivos.push(`chutes ${Number.isFinite(chutes) ? chutes : '—'} > 1`);
+  return motivos;
+}
+
+function motivosForaMetodoF(jogo, pressao) {
+  const motivos = [];
+  const casa = Number(jogo?.golsCasa);
+  const fora = Number(jogo?.golsFora);
+  if (!((casa === 0 && fora === 0) || (casa === 1 && fora === 1))) motivos.push('placar fora de 0x0/1x1');
+  if (!pressao) return motivos;
+  const xg = xgParaMetodoF(pressao);
+  const chutes = Number(pressao.chutesTotal);
+  if (!Number.isFinite(xg) || xg < 1.5) motivos.push(`xG ${Number.isFinite(xg) ? xg.toFixed(2) : '—'} < 1.50`);
+  if (!Number.isFinite(chutes) || chutes < 5) motivos.push(`chutes ${Number.isFinite(chutes) ? chutes : '—'} < 5`);
+  return motivos;
+}
+
+function registrarDescartesJanela(jogos) {
+  for (const jogo of jogos) {
+    const minuto = Number(jogo.minuto);
+    const status = String(jogo.status || '').toUpperCase();
+    const janelaU = minuto >= 34 && minuto <= 36;
+    const janelaF = (status === '2H' || status === 'LIVE') && minuto >= 75 && minuto <= 84;
+    if (janelaU && !alertasMetodoUEnviados.has(`U-${jogo.id}`)) {
+      if (!ligaElegivelMetodoU(jogo)) {
+        if (jogoDeLigaMonitorada(jogo)) logFiltroDescarte(jogo, motivoBarreiraLiga(jogo, 'U'));
+      } else {
+        const motivos = motivosForaMetodoU(jogo, null);
+        if (motivos.length) logFiltroDescarte(jogo, motivos.join('; '));
+      }
+    }
+    if (janelaF && !alertasMetodoFEnviados.has(jogo.id)) {
+      if (!ligaElegivelMetodoF(jogo)) {
+        if (jogoDeLigaMonitorada(jogo)) logFiltroDescarte(jogo, motivoBarreiraLiga(jogo, 'F'));
+      } else {
+        const casa = Number(jogo.golsCasa);
+        const fora = Number(jogo.golsFora);
+        const empate = (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
+        if (!empate) logFiltroDescarte(jogo, 'placar fora de 0x0/1x1');
+      }
+    }
+  }
+}
+
 async function cicloSniperXG() {
   if (sniperEmCurso) return;
   sniperEmCurso = true;
@@ -3294,6 +3433,7 @@ async function cicloSniperXG() {
     for (const [id, salvo] of cachePressaoU) {
       if (agora - salvo.em > 10 * 60 * 1000) cachePressaoU.delete(id);
     }
+    registrarDescartesJanela(jogos);
     const filaU = [];
     for (const jogo of jogos) {
       if (!candidatoMetodoU(jogo) || alertasMetodoUEnviados.has(`U-${jogo.id}`)) continue;
@@ -3303,8 +3443,15 @@ async function cicloSniperXG() {
       varreduraU += 1;
       try {
         const pressaoU = await pressaoMetodoU(jogo, agora);
-        if (!pressaoU) break;
-        if (!qualificaShadowU(jogo, pressaoU)) continue;
+        if (!pressaoU) {
+          logFiltroDescarte(jogo, 'estatística indisponível');
+          break;
+        }
+        if (!qualificaShadowU(jogo, pressaoU)) {
+          const motivos = motivosForaMetodoU(jogo, pressaoU);
+          if (motivos.length) logFiltroDescarte(jogo, motivos.join('; '), pressaoU);
+          continue;
+        }
         const oddU = await lerOddAoVivoMetodoU(jogo);
         try {
           await registrarShadowU(jogo, pressaoU, oddU);
@@ -3315,7 +3462,7 @@ async function cicloSniperXG() {
           `U-${jogo.id}`,
           alertasMetodoUEnviados,
           textoMetodoU(jogo, pressaoU, oddU),
-          `[MÉTODO U] ${jogo.casa} x ${jogo.fora} 35' xG ${Number(pressaoU.xgTotal).toFixed(2)} odd ${oddU.odd} (${oddU.fonte})`
+          `[MÉTODO U] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' xG ${Number(pressaoU.xgTotal).toFixed(2)} odd ${oddU.odd} (${oddU.fonte})`
         );
       } catch (erro) {
         console.warn(`[MÉTODO U] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
@@ -3359,6 +3506,9 @@ async function cicloSniperXG() {
             mensagemF,
             `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' (odd ${oddF?.odd ?? ODD_METODO_F} ${oddF?.fonte ?? 'fallback'})`
           );
+        } else if (Number(jogo.minuto) >= 75 && Number(jogo.minuto) <= 84) {
+          const motivos = motivosForaMetodoF(jogo, pressao);
+          if (motivos.length) logFiltroDescarte(jogo, motivos.join('; '), pressao, true);
         }
         try { await registrarShadowU(jogo, pressao); } catch (erro) {
           console.warn(`[SHADOW] registro U ignorado: ${erro?.message || erro}`);
@@ -3434,7 +3584,7 @@ async function cicloSniperXG() {
       ? `${consumoSniper.total}/${TETO_SNIPER_DIA}`
       : `${consumoSniper.total} usadas, saldo ${saldoReal}`;
     const ritmoLive = madrugadaBrasilia() ? '180s' : '60s';
-    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Método U 35': ${varreduraU} | Ritmo live: ${ritmoLive} | Cota Sniper hoje: ${cota}`);
+    console.log(`🎯 [SNIPER xG] Varredura concluída | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Método U 34'–36': ${varreduraU} | Ritmo live: ${ritmoLive} | Cota Sniper hoje: ${cota}`);
   }
 }
 
