@@ -2493,14 +2493,7 @@ const STATUS_FIM = new Set(['FT', 'AET', 'PEN']);
 let shadowAudit = null;
 
 function qualificaShadowF(jogo, pressao) {
-  const minuto = Number(jogo?.minuto);
-  const status = String(jogo?.status || '').toUpperCase();
-  const segundoTempo = status === '2H' || status === 'LIVE';
-  if (!segundoTempo || minuto < 75 || minuto > 84) return false;
-  const casa = Number(jogo?.golsCasa);
-  const fora = Number(jogo?.golsFora);
-  const empate = (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
-  return empate && xgParaMetodoF(pressao) >= 1.5 && Number(pressao?.chutesTotal) >= 5;
+  return motivosForaMetodoF(jogo, pressao).length === 0;
 }
 
 const IDS_PRIORIDADE_F = new Set([253, 94, 197, 128, 140]);
@@ -3326,16 +3319,19 @@ function ocuparRadar(jogo) {
   return true;
 }
 
+function placarEmpateMetodoF(jogo) {
+  const casa = Number(jogo?.golsCasa);
+  const fora = Number(jogo?.golsFora);
+  return (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
+}
+
 function janelaEstatistica(jogo) {
   const status = String(jogo?.status || '').toUpperCase();
   const minuto = Number(jogo?.minuto);
-  const casa = Number(jogo?.golsCasa);
-  const fora = Number(jogo?.golsFora);
   if (!Number.isFinite(minuto)) return null;
   const segundoTempo = status === '2H' || status === 'LIVE';
-  const empatado = (casa === 0 && fora === 0) || (casa === 1 && fora === 1);
-  if (segundoTempo && minuto >= 74 && minuto <= 84 && empatado) return '74-84';
-  return null;
+  if (!segundoTempo || minuto < 75 || minuto > 84 || !placarEmpateMetodoF(jogo)) return null;
+  return '75-84';
 }
 
 function podeEstatistica(jogo, agora) {
@@ -3391,10 +3387,15 @@ function motivosForaMetodoU(jogo, pressao) {
 
 function motivosForaMetodoF(jogo, pressao) {
   const motivos = [];
-  const casa = Number(jogo?.golsCasa);
-  const fora = Number(jogo?.golsFora);
-  if (!((casa === 0 && fora === 0) || (casa === 1 && fora === 1))) motivos.push('placar fora de 0x0/1x1');
-  if (!pressao) return motivos;
+  const status = String(jogo?.status || '').toUpperCase();
+  const minuto = Number(jogo?.minuto);
+  if (status !== '2H' && status !== 'LIVE') motivos.push(`status ${status || '—'} fora do 2º tempo`);
+  if (!Number.isFinite(minuto) || minuto < 75 || minuto > 84) motivos.push(`minuto ${Number.isFinite(minuto) ? minuto : '—'} fora de 75–84`);
+  if (!placarEmpateMetodoF(jogo)) motivos.push('placar fora de 0x0/1x1');
+  if (!pressao) {
+    motivos.push('estatística sem xG e chutes');
+    return motivos;
+  }
   const xg = xgParaMetodoF(pressao);
   const chutes = Number(pressao.chutesTotal);
   if (!Number.isFinite(xg) || xg < 1.5) motivos.push(`xG ${Number.isFinite(xg) ? xg.toFixed(2) : '—'} < 1.50`);
@@ -3514,40 +3515,84 @@ async function cicloSniperXG() {
     const filaStats = admitidos.filter((jogo) => podeEstatistica(jogo, agora));
 
     for (const jogo of filaStats) {
+      let consultouEstatistica = false;
+      let pressao = null;
+      let disparouF = false;
+      let motivoF = '';
       try {
         if (estatisticaPausadaPorSaldo()) break;
+        if (!janelaEstatistica(jogo)) {
+          logFiltroDescarte(
+            jogo,
+            placarEmpateMetodoF(jogo) ? 'fora da janela 75–84' : 'placar fora de 0x0/1x1'
+          );
+          continue;
+        }
         const corpo = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
         if (!corpo) {
           if (estatisticaPausadaPorSaldo()) break;
           logFiltroDescarte(jogo, 'estatística indisponível');
           continue;
         }
+        consultouEstatistica = true;
         cooldownEstatisticaSniper.set(jogo.id, Date.now());
-        const pressao = resumoPressao(corpo.response, jogo);
+        pressao = resumoPressao(corpo.response, jogo);
         if (!pressao) {
-          logFiltroDescarte(jogo, 'estatística sem xG e chutes');
-          continue;
-        }
-        const qualificaF = qualificaShadowF(jogo, pressao);
-        const oddF = qualificaF ? await lerOddAoVivoMetodoF(jogo) : null;
-        try { await registrarShadowF(jogo, pressao, oddF); } catch (erro) {
-          console.warn(`[SHADOW] registro F ignorado: ${erro?.message || erro}`);
-        }
-        if (qualificaF) {
-          const mensagemF = await textoMetodoF(jogo, pressao, oddF?.fonte === 'ao-vivo' ? oddF.odd : null);
-          await dispararAlerta(
-            jogo.id,
-            alertasMetodoFEnviados,
-            mensagemF,
-            `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' (odd ${oddF?.odd ?? ODD_METODO_F} ${oddF?.fonte ?? 'fallback'})`
-          );
-        } else if (Number(jogo.minuto) >= 75 && Number(jogo.minuto) <= 84) {
+          motivoF = 'estatística sem xG e chutes';
+        } else {
           const motivos = motivosForaMetodoF(jogo, pressao);
-          if (motivos.length) logFiltroDescarte(jogo, motivos.join('; '), pressao, true);
-        }
-        try { await registrarShadowU(jogo, pressao); } catch (erro) {
-          console.warn(`[SHADOW] registro U ignorado: ${erro?.message || erro}`);
-        }
+          const qualificaF = motivos.length === 0;
+          let oddF = { odd: ODD_METODO_F, fonte: 'fallback' };
+          if (qualificaF) {
+            try {
+              const lida = await lerOddAoVivoMetodoF(jogo);
+              if (lida && Number(lida.odd) > 1) oddF = lida;
+            } catch (erro) {
+              console.warn(`[MÉTODO F] odd ao vivo indisponível em ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+            }
+          }
+          try { await registrarShadowF(jogo, pressao, qualificaF ? oddF : null); } catch (erro) {
+            console.warn(`[SHADOW] registro F ignorado: ${erro?.message || erro}`);
+          }
+          if (qualificaF) {
+            if (alertasMetodoFEnviados.has(jogo.id)) {
+              motivoF = 'alerta já enviado neste jogo';
+            } else {
+              let mensagemF;
+              try {
+                mensagemF = await textoMetodoF(jogo, pressao, oddF.fonte === 'ao-vivo' ? oddF.odd : null);
+              } catch (erro) {
+                console.warn(`[MÉTODO F] texto: ${erro?.message || erro}`);
+                const xgF = xgParaMetodoF(pressao);
+                mensagemF = [
+                  'MÉTODO F (TIRO CURTO)',
+                  '',
+                  `🏆 Liga: ${jogo.liga}`,
+                  `⚽ Times: ${jogo.casa} x ${jogo.fora}`,
+                  `📊 Placar: ${jogo.golsCasa}x${jogo.golsFora} | Minuto: ${jogo.minuto}' (janela 75'–84')`,
+                  `🎯 xG total: ${Number.isFinite(xgF) ? xgF.toFixed(2) : '—'} | 🥅 Chutes no alvo: ${pressao.chutesTotal}`,
+                  `Odd ref.: ${oddF.odd} (${oddF.fonte})`
+                ].join('\n');
+              }
+              try {
+                await dispararAlerta(
+                  jogo.id,
+                  alertasMetodoFEnviados,
+                  mensagemF,
+                  `[MÉTODO F] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' (odd ${oddF.odd} ${oddF.fonte})`
+                );
+                disparouF = alertasMetodoFEnviados.has(jogo.id);
+                if (!disparouF) motivoF = 'disparo do Método F não confirmado';
+              } catch (erro) {
+                motivoF = `falha ao disparar alerta: ${erro?.message || erro}`;
+              }
+            }
+          } else {
+            motivoF = motivos.join('; ');
+          }
+          try { await registrarShadowU(jogo, pressao); } catch (erro) {
+            console.warn(`[SHADOW] registro U ignorado: ${erro?.message || erro}`);
+          }
         try { await registrarShadowU28(jogo, pressao); } catch (erro) {
           console.warn(`[SHADOW] registro U28 ignorado: ${erro?.message || erro}`);
         }
@@ -3606,8 +3651,13 @@ async function cicloSniperXG() {
             `[ABAFA] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}'`
           );
         }
+        }
       } catch (erro) {
         console.warn(`[SNIPER] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+        if (consultouEstatistica && !disparouF && !motivoF) motivoF = `erro no ciclo: ${erro?.message || erro}`;
+      }
+      if (consultouEstatistica && !disparouF) {
+        logFiltroDescarte(jogo, motivoF || 'descartado sem motivo classificado', pressao, true);
       }
     }
   } catch (erro) {
