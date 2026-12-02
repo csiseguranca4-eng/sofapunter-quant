@@ -7,6 +7,7 @@ import LaboratorioShadow from './LaboratorioShadow.jsx';
 import PerformanceLigas from './PerformanceLigas.jsx';
 import { SeletorLiga, SeletorMetodo } from './SeletorMetodo.jsx';
 import { badgeMetodo, casarLigaRanking, classeBadgeMetodo, metodoSeguro, normalizarMetodo } from './metodosEntrada.js';
+import { mesmaAposta } from '../lib/assinaturaAposta.js';
 import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
 import AuditoriaRoi from './AuditoriaRoi.jsx';
@@ -408,6 +409,41 @@ function apostaDaNuvem(linha) {
 function identidadeAposta(aposta) {
   const confronto = normalizarBusca(aposta?.match || aposta?.jogo || aposta?.partida).replace(/\s+vs\.?\s+/g, ' x ');
   return `${confronto}|${normalizarBusca(aposta?.market || aposta?.mercado)}`;
+}
+
+function deduplicarLista(lista) {
+  const saida = [];
+  for (const aposta of lista) {
+    if (!aposta) continue;
+    const indice = saida.findIndex((item) => mesmaAposta(item, aposta));
+    if (indice < 0) {
+      saida.push(aposta);
+      continue;
+    }
+    const atual = saida[indice];
+    const metodo = metodoSeguro(aposta.metodo, atual.metodo);
+    const idAtual = Number(atual.id);
+    const idNova = Number(aposta.id);
+    const atualNumero = Number.isSafeInteger(idAtual) && idAtual > 0;
+    const novaNumero = Number.isSafeInteger(idNova) && idNova > 0;
+    let base = atual;
+    if (normalizarMetodo(aposta.metodo) && !normalizarMetodo(atual.metodo)) base = aposta;
+    else if (novaNumero && !atualNumero) base = aposta;
+    else if (atualNumero && novaNumero && idNova < idAtual && !normalizarMetodo(atual.metodo)) base = aposta;
+    saida[indice] = {
+      ...base,
+      metodo,
+      league: atual.league || aposta.league || '',
+      fixtureId: atual.fixtureId || aposta.fixtureId || null,
+      stake: Number(atual.stake) > 0 ? atual.stake : aposta.stake,
+      odd: Number(atual.odd) > 1 ? atual.odd : aposta.odd
+    };
+  }
+  return saida;
+}
+
+function apostaBloqueada(excluidas, aposta) {
+  return excluidas.some((item) => mesmaAposta(item, aposta));
 }
 
 function unirAposta(atual, nova) {
@@ -1050,6 +1086,7 @@ export default function App() {
 
   const [currentBankroll, setCurrentBankroll] = useState(BANCA_OPERACIONAL);
   const [sheetBets, setSheetBets] = useState([]);
+  const excluidasRef = useRef([]);
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [streakMetodoF, setStreakMetodoF] = useState({ maxSequenciaGreen: 0, maxSequenciaRed: 0 });
 
@@ -1077,10 +1114,10 @@ export default function App() {
     let remotoAplicado = false;
     const aplicar = (apostas, remoto) => {
       if (!ativo) return;
-      const lista = (Array.isArray(apostas) ? apostas : []).map((aposta) => ({
+      const lista = deduplicarLista((Array.isArray(apostas) ? apostas : []).map((aposta) => ({
         ...aposta,
         date: dataCalendarioLocal(aposta.date || aposta.created_at)
-      }));
+      }))).filter((aposta) => !apostaBloqueada(excluidasRef.current, aposta));
       lista.sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
       setSheetBets((atual) => {
         const prev = Array.isArray(atual) ? atual : [];
@@ -1371,6 +1408,7 @@ export default function App() {
       }
       const nova = apostaDaNuvem(linha);
       if (!nova?.match && !nova?.market) return;
+      if (apostaBloqueada(excluidasRef.current, nova)) return;
       setSheetBets((atual) => {
         const lista = Array.isArray(atual) ? atual : [];
         const chave = identidadeAposta(nova);
@@ -1448,10 +1486,10 @@ export default function App() {
             return proximos;
           });
         }
-        const remotas = listaDeApostas(data).map((aposta) => ({
+        const remotas = deduplicarLista(listaDeApostas(data).map((aposta) => ({
           ...aposta,
           date: dataCalendarioLocal(aposta.date || aposta.created_at)
-        }));
+        }))).filter((aposta) => !apostaBloqueada(excluidasRef.current, aposta));
         setSheetBets((atual) => {
           const lista = Array.isArray(atual) ? atual : [];
           const porId = new Map(remotas.map((item) => [String(item.id), item]));
@@ -1470,7 +1508,13 @@ export default function App() {
           });
           const ids = new Set(fundidos.map((item) => String(item.id)));
           const chaves = new Set(fundidos.map(identidadeAposta));
-          const novas = remotas.filter((item) => item && !ids.has(String(item.id)) && !chaves.has(identidadeAposta(item)));
+          const novas = remotas.filter((item) => (
+            item
+            && !apostaBloqueada(excluidasRef.current, item)
+            && !ids.has(String(item.id))
+            && !chaves.has(identidadeAposta(item))
+            && !fundidos.some((existente) => mesmaAposta(existente, item))
+          ));
           if (!novas.length && !mudou) return lista;
           return [...novas, ...fundidos].sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
         });
@@ -2078,14 +2122,19 @@ export default function App() {
   };
 
   const atualizarMarcacao = (id, patch) => {
-    const metodo = patch.metodo == null ? undefined : normalizarMetodo(patch.metodo);
+    const informouMetodo = patch.metodo != null;
+    const metodo = informouMetodo ? (normalizarMetodo(patch.metodo) || '') : undefined;
     const league = patch.league == null ? undefined : casarLigaRanking(patch.league, LIGAS_RANKING);
-    if (patch.metodo != null && !metodo && league === undefined) return;
+    if (!informouMetodo && league === undefined) return;
+    if (informouMetodo && String(patch.metodo || '').trim() && !metodo) {
+      alert('Esse método não é aceito pela planilha.');
+      return;
+    }
     const anterior = sheetBets.find((aposta) => aposta.id === id);
     if (!anterior) return;
     const alvo = {
       ...anterior,
-      ...(metodo ? { metodo } : {}),
+      ...(informouMetodo ? { metodo } : {}),
       ...(league === undefined ? {} : { league })
     };
     const updated = sheetBets.map((aposta) => (aposta.id === id ? alvo : aposta));
@@ -2098,7 +2147,12 @@ export default function App() {
       liga: alvo.league || '',
       league: alvo.league || ''
     };
-    if (metodo) corpo.metodo = metodo;
+    if (informouMetodo) corpo.metodo = metodo;
+    const reverter = () => {
+      setSheetBets((atual) => atual.map((aposta) => (
+        aposta.id === id ? { ...aposta, metodo: anterior.metodo || '', league: anterior.league || '' } : aposta
+      )));
+    };
     fetch(apiUrl('/api/apostas/marcar'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2107,22 +2161,21 @@ export default function App() {
       const data = await resp.json().catch(() => null);
       const salva = data?.aposta;
       if (!resp.ok || data?.success === false || salva?.atualizado === false) {
-        setSheetBets((atual) => atual.map((aposta) => (
-          aposta.id === id ? { ...aposta, metodo: anterior.metodo || '', league: anterior.league || '' } : aposta
-        )));
-        console.warn('Marcação de método/liga:', data?.message || 'o Supabase não confirmou o método');
+        reverter();
+        const mensagem = data?.message || 'O Supabase não confirmou o método.';
+        alert(`Não foi possível salvar o método no Supabase: ${mensagem}`);
         return;
       }
-      const metodoSalvo = metodoSeguro(salva?.metodo, metodo || anterior.metodo);
+      const metodoSalvo = informouMetodo
+        ? (normalizarMetodo(salva?.metodo) || metodo)
+        : metodoSeguro(salva?.metodo, anterior.metodo);
       const idSalvo = salva?.id != null ? String(salva.id) : alvo.id;
       setSheetBets((atual) => atual.map((aposta) => (
-        aposta.id === id ? { ...aposta, id: idSalvo, metodo: metodoSalvo || aposta.metodo, league: salva?.league || aposta.league || '' } : aposta
+        aposta.id === id ? { ...aposta, id: idSalvo, metodo: metodoSalvo, league: salva?.league || aposta.league || '' } : aposta
       )));
     }).catch((erro) => {
-      setSheetBets((atual) => atual.map((aposta) => (
-        aposta.id === id ? { ...aposta, metodo: anterior.metodo || '', league: anterior.league || '' } : aposta
-      )));
-      console.warn('Marcação de método/liga:', erro?.message || erro);
+      reverter();
+      alert(`Não foi possível salvar o método no Supabase: ${erro?.message || 'falha de rede'}`);
     });
   };
 
@@ -2163,13 +2216,38 @@ export default function App() {
     if (gravada) sincronizarResultadoNuvem(gravada);
   };
 
-  const handleDeleteBet = (id) => {
-    const bet = sheetBets.find(b => b.id === id);
+  const handleDeleteBet = async (id) => {
+    const bet = sheetBets.find((b) => b.id === id);
     if (!bet) return;
-
-    const updated = sheetBets.filter(b => b.id !== id);
+    const params = new URLSearchParams({
+      jogo: bet.match || '',
+      mercado: bet.market || '',
+      odd: bet.odd == null ? '' : String(bet.odd),
+      stake: bet.stake == null ? '' : String(bet.stake),
+      fixtureId: bet.fixtureId == null ? '' : String(bet.fixtureId)
+    });
+    let apagou = false;
+    let mensagem = '';
+    try {
+      const resp = await fetch(apiUrl(`/api/apostas/${encodeURIComponent(id)}?${params}`), { method: 'DELETE' });
+      const data = await resp.json().catch(() => null);
+      if (resp.ok && data?.success !== false) apagou = true;
+      else mensagem = data?.message || `HTTP ${resp.status}`;
+    } catch (erro) {
+      mensagem = erro?.message || 'Falha de rede.';
+    }
+    if (!apagou && /^\d+$/.test(String(id)) && supabaseMonitor) {
+      const direto = await supabaseMonitor.from('apostas').delete().eq('id', Number(id));
+      if (!direto.error) apagou = true;
+      else mensagem = [mensagem, direto.error.message].filter(Boolean).join(' · ');
+    }
+    if (!apagou) {
+      alert(`Não foi possível excluir a aposta no Supabase: ${mensagem || 'erro desconhecido'}`);
+      return;
+    }
+    excluidasRef.current = [...excluidasRef.current, bet];
+    const updated = sheetBets.filter((item) => !mesmaAposta(item, bet));
     const bancoMetodo = bancaConsolidada(updated);
-
     setCurrentBankroll(bancoMetodo);
     setSheetBets(updated);
     persistToDisk(updated, bancoMetodo);

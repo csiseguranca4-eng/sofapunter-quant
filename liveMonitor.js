@@ -12,6 +12,8 @@ import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
 import { supabase as supabaseApostas } from './lib/supabase.js';
+import { buscarLinhaIdentica } from './lib/apostasSupabase.js';
+import { apostaExcluida } from './lib/apostasExcluidas.js';
 import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, lerEntradasShadow, ligaBloqueadaShadowU, ODD_FALLBACK_U, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow } from './lib/shadowLab.js';
 import {
   BANCA_INICIAL_BRL,
@@ -838,8 +840,15 @@ async function listarPendentesOver25(ehOver25) {
 }
 
 async function garantirApostaPendente(aposta) {
+  if (apostaExcluida(aposta)) {
+    const erro = new Error('Aposta excluída da planilha.');
+    erro.code = 'APOSTA_EXCLUIDA';
+    throw erro;
+  }
   const cliente = clienteApostas();
   if (!cliente) throw new Error('Supabase indisponível.');
+  const existente = await buscarLinhaIdentica(cliente, aposta);
+  if (existente?.id != null) return existente.id;
   const payload = {
     jogo: aposta.match,
     mercado: aposta.market,
@@ -1217,6 +1226,10 @@ export function iniciarMonitorCarpina(opcoes) {
             fixtureId: null
           });
         } catch (erro) {
+          if (erro?.code === 'APOSTA_EXCLUIDA') {
+            console.log(`[CARPINA] ${aposta.match} não recriada: exclusão definitiva.`);
+            continue;
+          }
           console.log('[CARPINA] INSERT no Supabase recusado:', erro.message);
           pendentes.push({
             id: String(aposta.id),

@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .env
+apostas_excluidas.json
 
 # Editor directories and files
 .vscode/*

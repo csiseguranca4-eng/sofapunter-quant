@@ -10,9 +10,33 @@ export const METODOS_ENTRADA = [
 
 const IDS_METODO = new Set(METODOS_ENTRADA.map((item) => item.id));
 
+function semAcento(valor) {
+  return String(valor || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
 export function normalizarMetodo(valor) {
-  const texto = String(valor || '').trim().toUpperCase();
-  return IDS_METODO.has(texto) ? texto : '';
+  const texto = semAcento(valor);
+  if (!texto || texto === 'SEM METODO') return '';
+  if (IDS_METODO.has(texto)) return texto;
+  if (texto === 'ABAFA FINAL' || texto.startsWith('ABAFA')) return 'ABAFA';
+  if (texto === 'F' || texto === 'METODO F' || texto.includes('TIRO CURTO')) return 'F';
+  if (texto === 'U28' || texto.includes('U-28') || texto.includes('U28')) return '';
+  if (
+    texto === 'U'
+    || texto === 'METODO U'
+    || texto.startsWith('METODO U ')
+    || texto.startsWith('METODO U(')
+    || texto.includes('SNIPER XG')
+  ) return 'U';
+  if (texto === 'A+' || texto.startsWith('METODO A+')) return 'A+';
+  if (texto === 'A' || texto.startsWith('METODO A ') || texto.startsWith('METODO A(')) return 'A';
+  if (texto === 'B' || texto.startsWith('METODO B')) return 'B';
+  if (texto === 'MANUAL' || texto.includes('FORA DE PADRAO')) return 'MANUAL';
+  return '';
 }
 
 export function metodoSeguro(principal, reserva) {

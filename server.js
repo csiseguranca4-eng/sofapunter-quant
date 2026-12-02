@@ -17,6 +17,9 @@ import {
   apostaPlanilhaNaFase
 } from './lib/faseQuantBrl.js';
 import { registrarResultadoNaNuvem } from './lib/apostasSupabase.js';
+import { mesmaAposta } from './lib/assinaturaAposta.js';
+import { apostaExcluida, esquecerExclusao, lembrarExclusao } from './lib/apostasExcluidas.js';
+import { normalizarMetodo } from './src/metodosEntrada.js';
 
 const require = createRequire(import.meta.url);
 const { analisarOportunidadesQuant, ancorarNoMercado, calcularOddsQuant, calibrarLambdasH2H, confrontoDeGols, deveIgnorarPartida, favoritoDoConfronto, montarMercadosAdicionais, probabilidadesPoisson } = require('./services/quantEngine.js');
@@ -431,6 +434,7 @@ async function inserirLinhaAposta(campos) {
     const resultado = await supabase.from(TABELA_APOSTAS).insert(payload).select('id').single();
     if (!resultado.error) return resultado.data;
     ultimo = resultado.error.message || ultimo;
+    if (/check constraint|violates check|23514/i.test(ultimo)) break;
     const citada = String(ultimo).match(/'([^']+)'/);
     const coluna = citada ? citada[1] : '';
     if (!coluna || !Object.prototype.hasOwnProperty.call(payload, coluna)) break;
@@ -440,12 +444,11 @@ async function inserirLinhaAposta(campos) {
 }
 
 function metodoPlanilhaPedido(valor) {
-  const texto = String(valor || '').trim().toUpperCase();
-  if (texto === 'ABAFA' || texto === 'ABAFA FINAL') return 'ABAFA';
-  const semAcento = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  if (semAcento === 'F' || semAcento === 'METODO F' || semAcento.includes('TIRO CURTO')) return 'F';
-  if (['A+', 'A', 'B', 'F', 'MANUAL'].includes(texto)) return texto;
-  return '';
+  return normalizarMetodo(valor);
+}
+
+function erroDeRestricao(mensagem) {
+  return /check constraint|violates check|23514/i.test(String(mensagem || ''));
 }
 
 async function atualizarLinhaAposta(id, campos) {
@@ -456,6 +459,7 @@ async function atualizarLinhaAposta(id, campos) {
     const resultado = await supabase.from(TABELA_APOSTAS).update(payload).eq('id', id);
     if (!resultado.error) return true;
     ultimo = resultado.error.message || ultimo;
+    if (erroDeRestricao(ultimo)) break;
     const citada = String(ultimo).match(/'([^']+)'/);
     const coluna = citada ? citada[1] : '';
     if (!coluna || !Object.prototype.hasOwnProperty.call(payload, coluna)) break;
@@ -494,28 +498,28 @@ async function registrarApostaPlanilha(corpo) {
   const semApi = corpo?.semApi === true || corpo?.sem_api === true;
   const liga = nomeLiga(corpo);
   const metodo = metodoPlanilhaPedido(corpo?.metodo);
-  const chave = chavePlanilha({ match: jogo, market: mercado });
-  if (status === 'PENDENTE') {
-    const existentes = await lerTabelaPlanilha(TABELA_APOSTAS);
-    const aberta = existentes
-      .map(linhaParaPlanilha)
-      .filter(Boolean)
-      .find((item) => chavePlanilha(item) === chave && ['PENDING', 'PENDENTE'].includes(String(item.status || '').toUpperCase()));
-    if (aberta) {
-      if (semApi) marcarSemApi({ match: jogo, market: mercado });
-      if (liga && !String(aberta.league || '').trim()) await complementarLiga(aberta.id, liga);
-      if (metodo && !metodoPlanilhaPedido(aberta.metodo) && /^\d+$/.test(String(aberta.id || ''))) {
-        await atualizarLinhaAposta(Number(aberta.id), { metodo });
-      }
-      return {
-        ...aberta,
-        metodo: metodoPlanilhaPedido(aberta.metodo) || metodo,
-        league: aberta.league || liga,
-        criado: false,
-        semApi: semApi || apostaSemApi({ match: jogo, market: mercado })
-      };
+  const fixture = fixtureNumerico(corpo?.fixtureId || corpo?.fixture_id);
+  const candidata = { id: corpo?.id, jogo, mercado, odd, stake, fixture_id: fixture };
+  const existentes = (await lerTabelaPlanilha(TABELA_APOSTAS))
+    .filter((linha) => linha && !ehSentinelaShadow(linha) && !ehLinhaAporte(linha));
+  const igual = existentes.find((linha) => mesmaAposta(linha, candidata));
+  if (igual) {
+    esquecerExclusao(candidata);
+    if (semApi) marcarSemApi({ match: jogo, market: mercado });
+    const aberta = linhaParaPlanilha(igual);
+    if (liga && aberta && !String(aberta.league || '').trim()) await complementarLiga(aberta.id, liga);
+    if (metodo && aberta && !metodoPlanilhaPedido(aberta.metodo) && /^\d+$/.test(String(aberta.id || ''))) {
+      await atualizarLinhaAposta(Number(aberta.id), { metodo });
     }
+    return {
+      ...aberta,
+      metodo: metodoPlanilhaPedido(aberta?.metodo) || metodo,
+      league: aberta?.league || liga,
+      criado: false,
+      semApi: semApi || apostaSemApi({ match: jogo, market: mercado })
+    };
   }
+  esquecerExclusao(candidata);
 
   const campos = {
     jogo,
@@ -524,7 +528,6 @@ async function registrarApostaPlanilha(corpo) {
     status
   };
   if (Number.isFinite(stake) && stake > 0) campos.stake = stake;
-  const fixture = fixtureNumerico(corpo?.fixtureId || corpo?.fixture_id);
   if (fixture && !semApi) campos.fixture_id = fixture;
   const lucro = status === 'PENDENTE' ? null : lucroDoLancamento(status, Number(campos.stake) || 0, Number(campos.odd) || 0, corpo);
   if (lucro != null) campos.lucro = lucro;
@@ -553,11 +556,16 @@ async function registrarApostaPlanilha(corpo) {
 }
 
 async function marcarApostaPlanilha(corpo) {
-  const metodo = metodoPlanilhaPedido(corpo?.metodo);
+  const informouMetodo = Object.prototype.hasOwnProperty.call(corpo || {}, 'metodo');
+  const textoMetodo = String(corpo?.metodo || '').trim();
+  const metodo = informouMetodo ? metodoPlanilhaPedido(corpo?.metodo) : '';
+  if (informouMetodo && textoMetodo && !metodo) {
+    throw new Error(`Método não aceito: ${textoMetodo}`);
+  }
   const liga = nomeLiga(corpo);
-  if (!metodo && !liga) throw new Error('Informe o método ou a liga.');
+  if (!informouMetodo && !liga) throw new Error('Informe o método ou a liga.');
   const campos = {};
-  if (metodo) campos.metodo = metodo;
+  if (informouMetodo) campos.metodo = metodo || null;
   if (liga) {
     campos.league = liga;
     campos.liga = liga;
@@ -579,7 +587,7 @@ async function marcarApostaPlanilha(corpo) {
     id = consulta.data?.[0]?.id ?? null;
   }
   if (id == null) return { atualizado: false, metodo, league: liga };
-  if (campos.metodo) await atualizarLinhaAposta(id, { metodo: campos.metodo });
+  if (informouMetodo) await atualizarLinhaAposta(id, { metodo: campos.metodo });
   if (campos.liga || campos.league) {
     const ligaCampos = {};
     if (campos.liga) ligaCampos.liga = campos.liga;
@@ -594,8 +602,99 @@ async function marcarApostaPlanilha(corpo) {
   if (lido.error) throw new Error(lido.error.message);
   const metodoSalvo = metodoPlanilhaPedido(lido.data?.metodo);
   const ligaSalva = String(lido.data?.liga || liga || '').trim();
-  if (metodo && metodoSalvo !== metodo) return { atualizado: false, id: String(id), metodo: metodoSalvo, league: ligaSalva };
+  if (informouMetodo && metodoSalvo !== (metodo || '')) {
+    throw new Error('O Supabase não gravou o método. Confira a coluna metodo e o check constraint.');
+  }
   return { atualizado: true, id: String(id), metodo: metodoSalvo || metodo, league: ligaSalva };
+}
+
+function preferirPlanilha(a, b) {
+  const metodoA = metodoPlanilhaPedido(a?.metodo);
+  const metodoB = metodoPlanilhaPedido(b?.metodo);
+  const idA = Number(a?.id);
+  const idB = Number(b?.id);
+  const aNumero = Number.isSafeInteger(idA) && idA > 0;
+  const bNumero = Number.isSafeInteger(idB) && idB > 0;
+  let base = a;
+  if (metodoB && !metodoA) base = b;
+  else if (bNumero && !aNumero) base = b;
+  else if (aNumero && bNumero && idB < idA && !metodoA) base = b;
+  return {
+    ...base,
+    metodo: metodoB || metodoA || base.metodo || '',
+    league: a?.league || b?.league || '',
+    fixtureId: a?.fixtureId || b?.fixtureId || null,
+    stake: Number(a?.stake) > 0 ? a.stake : b?.stake,
+    odd: Number(a?.odd) > 1 ? a.odd : b?.odd
+  };
+}
+
+function deduplicarPlanilha(lista) {
+  const saida = [];
+  for (const aposta of lista) {
+    if (!aposta || apostaExcluida(aposta)) continue;
+    const indice = saida.findIndex((item) => mesmaAposta(item, aposta));
+    if (indice < 0) {
+      saida.push(aposta);
+      continue;
+    }
+    saida[indice] = preferirPlanilha(saida[indice], aposta);
+  }
+  return saida;
+}
+
+async function linhasIdenticas(base) {
+  const brutas = await lerTabelaPlanilha(TABELA_APOSTAS);
+  const vistas = new Set();
+  return brutas.filter((linha) => {
+    if (!linha || ehLinhaAporte(linha) || ehSentinelaShadow(linha)) return false;
+    if (!mesmaAposta(linha, base)) return false;
+    const id = String(linha.id);
+    if (vistas.has(id)) return false;
+    vistas.add(id);
+    return true;
+  });
+}
+
+async function excluirApostaPlanilha(id, consulta = {}) {
+  const texto = String(id || '').trim();
+  const numero = /^\d+$/.test(texto) ? Number(texto) : null;
+  let base = {
+    id: numero,
+    jogo: consulta.jogo || consulta.match || '',
+    mercado: consulta.mercado || consulta.market || '',
+    odd: consulta.odd,
+    stake: consulta.stake,
+    fixture_id: consulta.fixtureId || consulta.fixture_id || null
+  };
+  if (numero) {
+    const lido = await supabase.from(TABELA_APOSTAS).select('id, jogo, mercado, odd, stake, fixture_id, metodo').eq('id', numero).maybeSingle();
+    if (lido.error) throw new Error(lido.error.message);
+    if (lido.data) {
+      if (ehLinhaAporte(lido.data) || ehSentinelaShadow(lido.data)) {
+        throw new Error('Esse registro não é uma aposta da planilha.');
+      }
+      base = { ...base, ...lido.data };
+    }
+  }
+  const irmas = await linhasIdenticas(base);
+  const ids = [...new Set(
+    irmas
+      .map((linha) => Number(linha.id))
+      .filter((item) => Number.isSafeInteger(item) && item > 0)
+      .concat(numero ? [numero] : [])
+  )];
+  const alvos = [base, ...irmas];
+  alvos.forEach((linha) => lembrarExclusao(linha));
+  if (!ids.length) return { apagados: [] };
+  try {
+    const apagado = await supabase.from(TABELA_APOSTAS).delete().in('id', ids);
+    if (apagado.error) throw new Error(apagado.error.message);
+  } catch (erro) {
+    alvos.forEach((linha) => esquecerExclusao(linha));
+    throw erro;
+  }
+  return { apagados: ids.map(String) };
 }
 
 async function lerTabelaPlanilha(nome) {
@@ -655,11 +754,12 @@ app.get(comESemApi('/api/saved-data'), async (req, res) => {
   };
   const porChave = new Map();
   locais.forEach((aposta) => {
+    if (apostaExcluida(aposta)) return;
     const chave = `${chavePlanilha(aposta)}|${statusPlanilha(aposta)}`;
     if (!chave.startsWith('|')) porChave.set(chave, aposta);
   });
   const vistas = new Set();
-  const daTabela = nuvem.map((aposta) => {
+  const daTabela = nuvem.filter((aposta) => !apostaExcluida(aposta)).map((aposta) => {
     const chave = `${chavePlanilha(aposta)}|${statusPlanilha(aposta)}`;
     vistas.add(chave);
     const local = porChave.get(chave);
@@ -681,10 +781,11 @@ app.get(comESemApi('/api/saved-data'), async (req, res) => {
       returnedAmount: aposta.returnedAmount ?? local.returnedAmount
     };
   });
-  const soNoArquivo = nuvem.length
+  const soNoArquivo = (nuvem.length
     ? locais.filter((aposta) => !vistas.has(`${chavePlanilha(aposta)}|${statusPlanilha(aposta)}`))
-    : locais;
-  const bets = [...daTabela, ...soNoArquivo].filter((aposta) => !ehLinhaAporte(aposta)).sort(ordenarPlanilha);
+    : locais
+  ).filter((aposta) => !apostaExcluida(aposta));
+  const bets = deduplicarPlanilha([...daTabela, ...soNoArquivo].filter((aposta) => !ehLinhaAporte(aposta))).sort(ordenarPlanilha);
   res.json({ success: true, bets, aportes, bankroll: arquivo.bankroll || 100 });
 });
 
@@ -721,6 +822,15 @@ app.post(comESemApi('/api/apostas/marcar'), async (req, res) => {
     res.json({ success: true, aposta });
   } catch (erro) {
     res.status(500).json({ success: false, message: erro.message });
+  }
+});
+
+app.delete(comESemApi('/api/apostas/:id'), async (req, res) => {
+  try {
+    const resultado = await excluirApostaPlanilha(req.params.id, req.query || {});
+    res.json({ success: true, ...resultado });
+  } catch (erro) {
+    res.status(400).json({ success: false, message: erro.message });
   }
 });
 
