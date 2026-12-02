@@ -27,6 +27,11 @@ const app = express();
 app.use(cors({ origin: true }));
 app.use(express.json());
 
+// Ping do UptimeRobot: não consulta Supabase nem API-Football.
+app.get('/health', (_req, res) => {
+  res.status(200).json({ status: 'ok', uptime: process.uptime() });
+});
+
 const PORT = Number(process.env.PORT) || 3001;
 
 function comESemApi(caminho) {
