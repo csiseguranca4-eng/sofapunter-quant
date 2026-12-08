@@ -135,18 +135,24 @@ function imprimirRelatorioCota(motivo) {
   console.log(`[COTA] ${motivo} | dia UTC ${relatorio.dia} | saldo ${restante}/${limite} | pedidos deste processo ${relatorio.total} | ${partes}`);
 }
 
+function numeroCabecalhoCota(valor) {
+  if (valor == null || String(valor).trim() === '') return null;
+  const numero = Number(valor);
+  return Number.isFinite(numero) ? numero : null;
+}
+
 function registrarSaldo(resposta) {
-  const remaining = Number(resposta.headers.get('x-ratelimit-requests-remaining'));
-  const limit = Number(resposta.headers.get('x-ratelimit-requests-limit'));
-  if (Number.isFinite(remaining)) saldoApi.remaining = remaining;
-  if (Number.isFinite(limit)) saldoApi.limit = limit;
-  if (Number.isFinite(remaining) && remaining < PISO_SALDO) {
+  const remaining = numeroCabecalhoCota(resposta.headers.get('x-ratelimit-requests-remaining'));
+  const limit = numeroCabecalhoCota(resposta.headers.get('x-ratelimit-requests-limit'));
+  if (remaining != null && remaining > 0) saldoApi.remaining = remaining;
+  if (limit != null && limit > 0) saldoApi.limit = limit;
+  if (remaining != null && remaining > 0 && remaining < PISO_SALDO) {
     saldoApi.pausaAte = proximoResetUtc();
     if (!avisoPiso) {
       avisoPiso = true;
       imprimirRelatorioCota(`saldo abaixo de ${PISO_SALDO}`);
     }
-  } else if (Number.isFinite(remaining) && remaining >= PISO_SALDO) {
+  } else if (remaining != null && remaining >= PISO_SALDO) {
     saldoApi.pausaAte = 0;
     avisoPiso = false;
   }

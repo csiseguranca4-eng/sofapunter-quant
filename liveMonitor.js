@@ -1948,6 +1948,7 @@ const PISO_ESTATISTICA_SNIPER = 500;
 const COOLDOWN_ESTATISTICA_MS = 240000;
 const STAKE_RADAR = 'US$ 4,00';
 const consumoSniper = { dia: '', total: 0 };
+let saldoRealApi = null;
 let avisoTetoSniper = false;
 let avisoPisoEstatistica = false;
 let sniperEmCurso = false;
@@ -2211,48 +2212,58 @@ function clienteApiSniper() {
   return createRequire(import.meta.url)('./services/apiFootball.js');
 }
 
+function tetoDiarioApi() {
+  const teto = Number(process.env.API_FOOTBALL_DAILY_LIMIT || 7500);
+  return Number.isFinite(teto) && teto > 0 ? teto : 7500;
+}
+
 function lerSaldoRealSniper() {
   const relatorio = clienteApiSniper().relatorioCota();
   const limit = Number(relatorio?.limit);
   const remaining = Number(relatorio?.remaining);
   return {
-    limit: Number.isFinite(limit) ? limit : null,
-    remaining: Number.isFinite(remaining) ? remaining : null
+    limit: Number.isFinite(limit) && limit > 0 ? limit : null,
+    remaining: Number.isFinite(remaining) && remaining > 0 ? remaining : null
   };
 }
 
-function sincronizarConsumoSniper() {
-  const { limit, remaining } = lerSaldoRealSniper();
-  if (limit == null || remaining == null || limit <= 0) return false;
+function garantirDiaConsumoSniper() {
   const dia = diaSniper();
-  if (consumoSniper.dia !== dia) {
-    consumoSniper.dia = dia;
-    avisoTetoSniper = false;
-  }
-  consumoSniper.total = Math.max(0, limit - remaining);
-  if (remaining >= PISO_COTA_SNIPER) avisoTetoSniper = false;
+  if (consumoSniper.dia === dia) return;
+  consumoSniper.dia = dia;
+  consumoSniper.total = 0;
+  saldoRealApi = null;
+  avisoTetoSniper = false;
+  avisoPisoEstatistica = false;
+}
+
+function sincronizarConsumoSniper() {
+  garantirDiaConsumoSniper();
+  const remaining = lerSaldoRealSniper().remaining;
+  if (remaining == null) return false;
+  saldoRealApi = remaining;
+  consumoSniper.total = Math.max(0, tetoDiarioApi() - saldoRealApi);
+  if (saldoRealApi >= PISO_COTA_SNIPER) avisoTetoSniper = false;
   return true;
 }
 
-function reservarCotaSniper() {
-  const dia = diaSniper();
-  if (consumoSniper.dia !== dia) {
-    consumoSniper.dia = dia;
-    consumoSniper.total = 0;
-    avisoTetoSniper = false;
-  }
+function saldoValidadoSniper() {
   sincronizarConsumoSniper();
-  const relatorio = clienteApiSniper().relatorioCota();
-  const remaining = Number(relatorio?.remaining);
-  if (Number.isFinite(remaining) && remaining < PISO_COTA_SNIPER && relatorio?.pausada) {
+  if (saldoRealApi != null && Number.isFinite(saldoRealApi)) return saldoRealApi;
+  return Math.max(0, tetoDiarioApi() - (Number(consumoSniper.total) || 0));
+}
+
+function reservarCotaSniper() {
+  garantirDiaConsumoSniper();
+  const saldo = saldoValidadoSniper();
+  if (saldo < PISO_COTA_SNIPER) {
     if (!avisoTetoSniper) {
       avisoTetoSniper = true;
-      console.warn(`[SNIPER] Pausa até o reset: saldo real da API-Football em ${remaining} (piso ${PISO_COTA_SNIPER}).`);
+      console.warn(`[SNIPER] Pausa até o reset: saldo real da API-Football em ${saldo} (piso ${PISO_COTA_SNIPER}).`);
     }
     return false;
   }
-  if (Number.isFinite(remaining)) return true;
-  if (consumoSniper.total >= TETO_SNIPER_DIA) {
+  if (saldoRealApi == null && consumoSniper.total >= TETO_SNIPER_DIA) {
     if (!avisoTetoSniper) {
       avisoTetoSniper = true;
       console.warn('[SNIPER] Pausa até amanhã: consumo local chegou a 6800 sem header de saldo da API-Football.');
@@ -2270,12 +2281,11 @@ function origemDoPedidoSniper(caminho) {
 }
 
 function estatisticaPausadaPorSaldo() {
-  const remaining = lerSaldoRealSniper().remaining;
-  if (!Number.isFinite(remaining)) return !reservarCotaSniper();
-  if (remaining < PISO_ESTATISTICA_SNIPER) {
+  const saldo = saldoValidadoSniper();
+  if (saldo < PISO_ESTATISTICA_SNIPER) {
     if (!avisoPisoEstatistica) {
       avisoPisoEstatistica = true;
-      console.warn(`[SNIPER] Pausa de /fixtures/statistics: saldo real ${remaining} abaixo de ${PISO_ESTATISTICA_SNIPER}.`);
+      console.warn(`[SNIPER] Pausa de /fixtures/statistics: saldo real ${saldo} abaixo de ${PISO_ESTATISTICA_SNIPER}.`);
     }
     return true;
   }
@@ -3677,10 +3687,11 @@ async function cicloSniperXG() {
     console.warn(`[SNIPER] ciclo ignorado: ${erro?.message || erro}`);
   } finally {
     sniperEmCurso = false;
-    const saldoReal = lerSaldoRealSniper().remaining;
-    const cota = saldoReal == null
-      ? `${consumoSniper.total}/${TETO_SNIPER_DIA}`
-      : `${consumoSniper.total} usadas, saldo ${saldoReal}`;
+    const saldoReal = saldoValidadoSniper();
+    const usadasHoje = saldoRealApi != null
+      ? Math.max(0, tetoDiarioApi() - saldoRealApi)
+      : consumoSniper.total;
+    const cota = `${usadasHoje} usadas, saldo ${saldoReal}`;
     const ritmoLive = madrugadaBrasilia() ? '180s' : '60s';
     console.log(`🎯 [SNIPER xG] Varredura concluída | Elegíveis na janela: ${elegiveisJanela} | Estatísticas consultadas: ${estatisticasConsultadasCiclo} | Jogos na janela quente: ${qtdFiltrados} | Radar F ${radarExpandido.ids.size} | Método U 34'–36': ${varreduraU} | Ritmo live: ${ritmoLive} | Cota Sniper hoje: ${cota}`);
   }
