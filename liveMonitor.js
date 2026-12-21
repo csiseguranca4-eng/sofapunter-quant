@@ -14,7 +14,7 @@ import { fileURLToPath } from 'url';
 import { supabase as supabaseApostas } from './lib/supabase.js';
 import { buscarLinhaIdentica } from './lib/apostasSupabase.js';
 import { apostaExcluida } from './lib/apostasExcluidas.js';
-import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, janelaEntradaShadowL, lerEntradasShadow, ligaBloqueadaShadowU, ODD_FALLBACK_U, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow } from './lib/shadowLab.js';
+import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, janelaEntradaShadowL, lerEntradasShadow, ligaBloqueadaShadowU, ODD_FALLBACK_S1, ODD_FALLBACK_S2, ODD_FALLBACK_U, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowS1, qualificaShadowS2, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowS1, resultadoShadowS2, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow, STAKE_S1, STAKE_S2 } from './lib/shadowLab.js';
 import {
   BANCA_INICIAL_BRL,
   STAKE_METODO_F,
@@ -2847,6 +2847,20 @@ function resumoShadow() {
   const roiL = apostadoL ? (lucroL / apostadoL) * 100 : 0;
   const abertasL = entradas.filter((item) => item.metodo === 'L' && item.status === 'aberta').length;
   console.log(`[SHADOW L] ${greensL} green / ${fechadasL.length - greensL} red | lucro ${dinheiroShadow(lucroL)} | ROI ${roiL.toFixed(1)}% | abertas ${abertasL}`);
+  const fechadasS1 = entradas.filter((item) => item.metodo === 'S1' && item.status !== 'aberta');
+  const greensS1 = fechadasS1.filter((item) => item.status === 'green').length;
+  const lucroS1 = fechadasS1.reduce((soma, item) => soma + Number(item.lucro || 0), 0);
+  const apostadoS1 = fechadasS1.length * STAKE_S1;
+  const roiS1 = apostadoS1 ? (lucroS1 / apostadoS1) * 100 : 0;
+  const abertasS1 = entradas.filter((item) => item.metodo === 'S1' && item.status === 'aberta').length;
+  console.log(`[SHADOW S1] ${greensS1} green / ${fechadasS1.length - greensS1} red | lucro ${dinheiroShadow(lucroS1)} | ROI ${roiS1.toFixed(1)}% | abertas ${abertasS1}`);
+  const fechadasS2 = entradas.filter((item) => item.metodo === 'S2' && item.status !== 'aberta');
+  const greensS2 = fechadasS2.filter((item) => item.status === 'green').length;
+  const lucroS2 = fechadasS2.reduce((soma, item) => soma + Number(item.lucro || 0), 0);
+  const apostadoS2 = fechadasS2.length * STAKE_S2;
+  const roiS2 = apostadoS2 ? (lucroS2 / apostadoS2) * 100 : 0;
+  const abertasS2 = entradas.filter((item) => item.metodo === 'S2' && item.status === 'aberta').length;
+  console.log(`[SHADOW S2] ${greensS2} green / ${fechadasS2.length - greensS2} red | lucro ${dinheiroShadow(lucroS2)} | ROI ${roiS2.toFixed(1)}% | abertas ${abertasS2}`);
 }
 
 async function lerOddAoVivoMetodoF(jogo) {
@@ -3176,6 +3190,139 @@ async function registrarShadowL(jogo, pressao) {
   console.log(`[SHADOW L] ${sinal.opcao} ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' odd ${usada.odd} (${usada.fonte})`);
 }
 
+function segundoTempoShadowS(jogo) {
+  const status = String(jogo?.status || '').toUpperCase();
+  return status === '2H' || status === 'LIVE';
+}
+
+function naJanelaShadowS1(jogo) {
+  const minuto = Number(jogo?.minuto);
+  return segundoTempoShadowS(jogo) && Number.isFinite(minuto) && minuto >= 60 && minuto <= 72;
+}
+
+function naJanelaShadowS2(jogo) {
+  const minuto = Number(jogo?.minuto);
+  return segundoTempoShadowS(jogo) && Number.isFinite(minuto) && minuto >= 62 && minuto <= 70;
+}
+
+function jaTemShadowMetodo(jogo, metodo) {
+  return auditoriaShadow().entradas.some((item) => item.metodo === metodo && item.fixtureId === jogo.id);
+}
+
+function linhaMaisGols(gols, extra) {
+  return (Number(gols) + extra).toFixed(1);
+}
+
+function mercadoGolsFtAoVivo(nome) {
+  const texto = String(nome || '').toLowerCase();
+  if (/corner|card|booking|shot|yellow|player|1st|first half|half time|intervalo|1º tempo|primeiro tempo/.test(texto)) return false;
+  return texto.includes('over/under') || texto.includes('goals') || texto.includes('goal');
+}
+
+function oddLinhaDoValor(item, lado, linha) {
+  if (!item || item.suspended) return null;
+  const value = String(item.value || '').toLowerCase();
+  if (!value.includes(lado)) return null;
+  const handicap = item.handicap == null ? '' : String(item.handicap);
+  const texto = `${value} ${handicap}`.replace(',', '.');
+  const linhaEscapada = String(linha).replace('.', '\\.');
+  if (!new RegExp(`(^|[^\\d])${linhaEscapada}(?!\\d)`).test(texto)) return null;
+  const odd = Number(item.odd);
+  return Number.isFinite(odd) && odd > 1 ? Number(odd.toFixed(2)) : null;
+}
+
+async function lerOddAoVivoLinha(jogo, lado, linha, fallback) {
+  try {
+    const corpo = await pedirApiSniper(`/odds/live?fixture=${jogo.id}`, { cacheMs: 60000 });
+    const oddsLista = Array.isArray(corpo?.response?.[0]?.odds) ? corpo.response[0].odds : [];
+    for (const mercado of oddsLista) {
+      if (!mercadoGolsFtAoVivo(mercado?.name)) continue;
+      const valores = Array.isArray(mercado?.values) ? mercado.values : [];
+      for (const item of valores) {
+        const lida = oddLinhaDoValor(item, lado, linha);
+        if (lida == null) continue;
+        return { odd: lida, fonte: 'ao-vivo' };
+      }
+    }
+  } catch {
+    /* fallback quando o feed ao vivo não tem a linha */
+  }
+  return { odd: fallback, fonte: 'fallback' };
+}
+
+async function registrarShadowS1(jogo, pressao) {
+  await shadowPronto;
+  if (!qualificaShadowS1(jogo, pressao)) return;
+  const livro = auditoriaShadow();
+  if (livro.entradas.some((item) => item.metodo === 'S1' && item.fixtureId === jogo.id)) return;
+  const casa = Number(jogo.golsCasa);
+  const fora = Number(jogo.golsFora);
+  const gols = casa + fora;
+  const leituraOdd = await lerOddAoVivoLinha(jogo, 'over', linhaMaisGols(gols, 0.5), ODD_FALLBACK_S1);
+  livro.entradas.push({
+    id: `S1-${jogo.id}`,
+    metodo: 'S1',
+    fixtureId: jogo.id,
+    liga: jogo.liga,
+    casa: jogo.casa,
+    fora: jogo.fora,
+    minuto: jogo.minuto,
+    placar: `${casa}x${fora}`,
+    mercado: 'Over +0.5 FT',
+    gols,
+    xg: Number(Number(pressao.xgTotal).toFixed(2)),
+    noAlvo: Number(pressao.chutesTotal),
+    escanteios: Number(pressao.escanteiosTotal),
+    vermelhos: Number(pressao.vermelhosTotal),
+    stake: STAKE_S1,
+    odd: leituraOdd.odd,
+    oddFonte: leituraOdd.fonte,
+    status: 'aberta',
+    lucro: null,
+    placarFinal: null,
+    ultimoMinuto: jogo.minuto,
+    em: new Date().toISOString()
+  });
+  gravarShadow();
+  console.log(`[SHADOW S1] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' odd ${leituraOdd.odd} (${leituraOdd.fonte})`);
+}
+
+async function registrarShadowS2(jogo, pressao) {
+  await shadowPronto;
+  if (!qualificaShadowS2(jogo, pressao)) return;
+  const livro = auditoriaShadow();
+  if (livro.entradas.some((item) => item.metodo === 'S2' && item.fixtureId === jogo.id)) return;
+  const casa = Number(jogo.golsCasa);
+  const fora = Number(jogo.golsFora);
+  const gols = casa + fora;
+  const leituraOdd = await lerOddAoVivoLinha(jogo, 'under', linhaMaisGols(gols, 1.5), ODD_FALLBACK_S2);
+  livro.entradas.push({
+    id: `S2-${jogo.id}`,
+    metodo: 'S2',
+    fixtureId: jogo.id,
+    liga: jogo.liga,
+    casa: jogo.casa,
+    fora: jogo.fora,
+    minuto: jogo.minuto,
+    placar: `${casa}x${fora}`,
+    mercado: 'Under +1.5 FT',
+    gols,
+    xg: Number(Number(pressao.xgTotal).toFixed(2)),
+    noAlvo: Number(pressao.chutesTotal),
+    escanteios: Number(pressao.escanteiosTotal),
+    stake: STAKE_S2,
+    odd: leituraOdd.odd,
+    oddFonte: leituraOdd.fonte,
+    status: 'aberta',
+    lucro: null,
+    placarFinal: null,
+    ultimoMinuto: jogo.minuto,
+    em: new Date().toISOString()
+  });
+  gravarShadow();
+  console.log(`[SHADOW S2] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' odd ${leituraOdd.odd} (${leituraOdd.fonte})`);
+}
+
 async function acompanharShadow(jogos) {
   await shadowPronto;
   const livro = auditoriaShadow();
@@ -3234,6 +3381,37 @@ async function acompanharShadow(jogos) {
         item.placarFinal = `${casa}x${fora}`;
         item.fechadoEm = new Date().toISOString();
         if (saiuNoFim) item.fonte = 'saiu-do-ao-vivo';
+        fechou = true;
+      }
+      continue;
+    }
+    if (item.metodo === 'S1' || item.metodo === 'S2') {
+      const stakeS = item.metodo === 'S1' ? STAKE_S1 : STAKE_S2;
+      const resultadoDe = item.metodo === 'S1' ? resultadoShadowS1 : resultadoShadowS2;
+      if (aoVivo) {
+        item.ultimoMinuto = aoVivo.minuto;
+        item.ultimoCasa = aoVivo.golsCasa;
+        item.ultimoFora = aoVivo.golsFora;
+        item.vistoDepois = true;
+        if (STATUS_FIM.has(String(aoVivo.status || '').toUpperCase())) {
+          const resultado = resultadoDe(item.gols, aoVivo.golsCasa, aoVivo.golsFora, item.odd);
+          item.status = resultado.status;
+          item.lucro = resultado.lucro;
+          item.stake = stakeS;
+          item.odd = resultado.odd;
+          item.placarFinal = `${aoVivo.golsCasa}x${aoVivo.golsFora}`;
+          item.fechadoEm = new Date().toISOString();
+          fechou = true;
+        }
+      } else if (item.vistoDepois && Number(item.ultimoMinuto) >= 90) {
+        const resultado = resultadoDe(item.gols, item.ultimoCasa, item.ultimoFora, item.odd);
+        item.status = resultado.status;
+        item.lucro = resultado.lucro;
+        item.stake = stakeS;
+        item.odd = resultado.odd;
+        item.placarFinal = `${item.ultimoCasa}x${item.ultimoFora}`;
+        item.fechadoEm = new Date().toISOString();
+        item.fonte = 'saiu-do-ao-vivo';
         fechou = true;
       }
       continue;
@@ -3564,6 +3742,44 @@ async function cicloSniperXG() {
         }
       } catch (erro) {
         console.warn(`[SHADOW L] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+      }
+    }
+    const filaS = [];
+    for (const jogo of jogos) {
+      const faltaS1 = naJanelaShadowS1(jogo) && !jaTemShadowMetodo(jogo, 'S1');
+      const faltaS2 = naJanelaShadowS2(jogo) && !jaTemShadowMetodo(jogo, 'S2');
+      if (!faltaS1 && !faltaS2) continue;
+      filaS.push(jogo);
+    }
+    for (const jogo of filaS) {
+      try {
+        let pressaoS = null;
+        const salvoS = cachePressaoU.get(jogo.id);
+        const cacheRecenteS = Boolean(salvoS?.pressao) && Date.now() - Number(salvoS.em) < COOLDOWN_ESTATISTICA_MS;
+        if (cacheRecenteS) {
+          pressaoS = salvoS.pressao;
+        } else if (podeEstatistica(jogo, Date.now())) {
+          if (estatisticaPausadaPorSaldo()) break;
+          const corpoS = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
+          if (!corpoS) {
+            if (estatisticaPausadaPorSaldo()) break;
+            continue;
+          }
+          cooldownEstatisticaSniper.set(jogo.id, Date.now());
+          pressaoS = resumoPressao(corpoS.response, jogo);
+          if (pressaoS) cachePressaoU.set(jogo.id, { em: Date.now(), pressao: pressaoS });
+        } else if (salvoS?.pressao) {
+          pressaoS = salvoS.pressao;
+        }
+        if (!pressaoS) continue;
+        try { await registrarShadowS1(jogo, pressaoS); } catch (erro) {
+          console.warn(`[SHADOW] registro S1 ignorado: ${erro?.message || erro}`);
+        }
+        try { await registrarShadowS2(jogo, pressaoS); } catch (erro) {
+          console.warn(`[SHADOW] registro S2 ignorado: ${erro?.message || erro}`);
+        }
+      } catch (erro) {
+        console.warn(`[SHADOW S] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
       }
     }
     const candidatosRadar = [];
