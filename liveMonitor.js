@@ -14,7 +14,7 @@ import { fileURLToPath } from 'url';
 import { supabase as supabaseApostas } from './lib/supabase.js';
 import { buscarLinhaIdentica } from './lib/apostasSupabase.js';
 import { apostaExcluida } from './lib/apostasExcluidas.js';
-import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, lerEntradasShadow, ligaBloqueadaShadowU, ODD_FALLBACK_U, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow } from './lib/shadowLab.js';
+import { entradaUCalibrada, favoritoAbriu2x0, favoritoLayGoleada, janelaEntradaShadowL, lerEntradasShadow, ligaBloqueadaShadowU, ODD_FALLBACK_U, oddEntradaShadowU, oddEntradaShadowU28, oddLayEntradaShadowL, oddLayGoleadaDe, qualificaShadowL, qualificaShadowU, qualificaShadowU28, RESPONSABILIDADE_L, resultadoShadowL, resultadoShadowU, resultadoShadowU28, salvarEntradasShadow } from './lib/shadowLab.js';
 import {
   BANCA_INICIAL_BRL,
   STAKE_METODO_F,
@@ -3121,6 +3121,10 @@ function anotarChutesLay(jogo, pressao, favorito) {
   if (trilha.amostras.length > 30) trilha.amostras.splice(0, trilha.amostras.length - 30);
 }
 
+function jaTemShadowL(jogo) {
+  return auditoriaShadow().entradas.some((item) => item.metodo === 'L' && item.fixtureId === jogo.id);
+}
+
 async function registrarShadowL(jogo, pressao) {
   await shadowPronto;
   const favorito = favoritoLayGoleada(oddsPreJogoMap.get(jogo.id));
@@ -3524,6 +3528,44 @@ async function cicloSniperXG() {
         console.warn(`[MÉTODO U] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
       }
     }
+    const filaL = [];
+    for (const jogo of jogos) {
+      if (!janelaEntradaShadowL(jogo) || jaTemShadowL(jogo)) continue;
+      filaL.push(jogo);
+    }
+    for (const jogo of filaL) {
+      try {
+        if (!oddsPreJogoMap.has(jogo.id)) {
+          const corpoOdds = await pedirApiSniper(`/odds?fixture=${jogo.id}`);
+          if (!corpoOdds) continue;
+          guardarOddsPreJogo(jogo.id, corpoOdds);
+        }
+        let pressaoL = null;
+        const salvoL = cachePressaoU.get(jogo.id);
+        const cacheRecenteL = Boolean(salvoL?.pressao) && Date.now() - Number(salvoL.em) < COOLDOWN_ESTATISTICA_MS;
+        if (cacheRecenteL) {
+          pressaoL = salvoL.pressao;
+        } else if (podeEstatistica(jogo, Date.now())) {
+          if (estatisticaPausadaPorSaldo()) break;
+          const corpoL = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
+          if (!corpoL) {
+            if (estatisticaPausadaPorSaldo()) break;
+            continue;
+          }
+          cooldownEstatisticaSniper.set(jogo.id, Date.now());
+          pressaoL = resumoPressao(corpoL.response, jogo);
+          if (pressaoL) cachePressaoU.set(jogo.id, { em: Date.now(), pressao: pressaoL });
+        } else if (salvoL?.pressao) {
+          pressaoL = salvoL.pressao;
+        }
+        if (!pressaoL) continue;
+        try { await registrarShadowL(jogo, pressaoL); } catch (erro) {
+          console.warn(`[SHADOW] registro L ignorado: ${erro?.message || erro}`);
+        }
+      } catch (erro) {
+        console.warn(`[SHADOW L] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+      }
+    }
     const candidatosRadar = [];
     for (const jogo of jogos) {
       if (!naJanelaMetodoF(jogo) || !ligaElegivelMetodoF(jogo)) continue;
@@ -3618,9 +3660,6 @@ async function cicloSniperXG() {
           }
         try { await registrarShadowU28(jogo, pressao); } catch (erro) {
           console.warn(`[SHADOW] registro U28 ignorado: ${erro?.message || erro}`);
-        }
-        try { await registrarShadowL(jogo, pressao); } catch (erro) {
-          console.warn(`[SHADOW] registro L ignorado: ${erro?.message || erro}`);
         }
         const aberto = sniperLiberado(jogo);
         const tier1 = ehTier1(jogo);
