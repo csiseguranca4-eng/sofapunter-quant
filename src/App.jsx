@@ -6,7 +6,7 @@ import RadarLive from './RadarLive.jsx';
 import LaboratorioShadow from './LaboratorioShadow.jsx';
 import PerformanceLigas from './PerformanceLigas.jsx';
 import { SeletorLiga, SeletorMetodo } from './SeletorMetodo.jsx';
-import { badgeMetodo, casarLigaRanking, classeBadgeMetodo, metodoSeguro, normalizarMetodo } from './metodosEntrada.js';
+import { badgeMetodo, casarLigaRanking, classeBadgeMetodo, MERCADOS_ENTRADA, mercadoEntradaAceito, metodoSeguro, normalizarMetodo } from './metodosEntrada.js';
 import { mesmaAposta } from '../lib/assinaturaAposta.js';
 import { LIGAS_RANKING } from './rankingLigas.js';
 import { CalendarioMes, PainelMetodo, ResultadoAposta } from './MetodoBanca.jsx';
@@ -204,13 +204,14 @@ function formatMarketName(rawName, teams = {}) {
   return original;
 }
 
-const CATEGORIAS_MONITORADAS = ['Over/Under Gols', 'Ambas Marcam', 'Cantos', 'Cartões', 'Handicap'];
+const CATEGORIAS_MONITORADAS = ['Over/Under Gols', 'Ambas Marcam', 'Cantos', 'Cartões', 'Handicap', 'Exchange'];
 
 function categoriaMercado(nome, tipo) {
   const texto = `${nome || ''} ${tipo || ''}`
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+  if (/back favorito|lay zebra|lay favorito/.test(texto)) return 'Exchange';
   if (/canto|escanteio|corner/.test(texto)) return 'Cantos';
   if (/cartao|card/.test(texto)) return 'Cartões';
   if (/ambas|ambos|btts/.test(texto)) return 'Ambas Marcam';
@@ -1366,6 +1367,7 @@ export default function App() {
   const entradaManualVazia = () => ({
     jogo: '',
     mercado: '',
+    mercadoOutro: '',
     metodo: 'MANUAL',
     liga: '',
     ligaOutra: '',
@@ -1827,7 +1829,11 @@ export default function App() {
   const salvarEntradaManual = async (event) => {
     event.preventDefault();
     const jogo = String(entradaManual.jogo || '').trim();
-    const mercado = String(entradaManual.mercado || '').trim();
+    const mercado = mercadoEntradaAceito(
+      entradaManual.mercado === '__OUTRO__'
+        ? entradaManual.mercadoOutro
+        : entradaManual.mercado
+    );
     const odd = Number(String(entradaManual.odd || '').replace(',', '.'));
     const stake = Number(String(entradaManual.stake || '').replace(',', '.'));
     const status = entradaManual.status || 'PENDENTE';
@@ -3330,12 +3336,26 @@ export default function App() {
                 </label>
                 <label className="block text-[11px] text-gray-400">
                   Mercado
-                  <input
+                  <select
+                    aria-label="Mercado"
                     value={entradaManual.mercado}
-                    onChange={(event) => setEntradaManual((atual) => ({ ...atual, mercado: event.target.value }))}
-                    placeholder="Back NAC Breda, Lay Emmen, Over 1.5 FT"
+                    onChange={(event) => setEntradaManual((atual) => ({ ...atual, mercado: event.target.value, erro: '' }))}
                     className="mt-1 w-full min-h-[42px] bg-[#0d1117] border border-gray-700 rounded-lg px-3 text-sm text-white outline-none"
-                  />
+                  >
+                    <option value="">Selecione o mercado</option>
+                    {MERCADOS_ENTRADA.map((item) => (
+                      <option key={item.id} value={item.id}>{item.rotulo}</option>
+                    ))}
+                    <option value="__OUTRO__">Outro mercado (digitar)...</option>
+                  </select>
+                  {entradaManual.mercado === '__OUTRO__' ? (
+                    <input
+                      value={entradaManual.mercadoOutro}
+                      onChange={(event) => setEntradaManual((atual) => ({ ...atual, mercadoOutro: event.target.value }))}
+                      placeholder="Back NAC Breda, Lay Emmen, Over 1.5 FT"
+                      className="mt-2 w-full min-h-[42px] bg-[#0d1117] border border-gray-700 rounded-lg px-3 text-sm text-white outline-none"
+                    />
+                  ) : null}
                 </label>
                 <label className="block text-[11px] text-gray-400">
                   Método

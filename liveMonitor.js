@@ -1939,6 +1939,8 @@ const alertasZebraEnviados = new Set();
 const alertasAbafaEnviados = new Set();
 const alertasMetodoFEnviados = new Set();
 const alertasMetodoUEnviados = new Set();
+const alertasMetodoS1Enviados = new Set();
+const alertasMetodoS2Enviados = new Set();
 const cachePressaoU = new Map();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
@@ -2934,6 +2936,50 @@ async function lerOddAoVivoMetodoU(jogo) {
   return { odd: ODD_FALLBACK_U, fonte: 'fallback' };
 }
 
+function textoMetodoS1(jogo, pressao, oddInfo) {
+  const xg = Number(pressao?.xgTotal);
+  const chutes = Number(pressao?.chutesTotal);
+  const escanteios = Number(pressao?.escanteiosTotal);
+  const odd = Number(oddInfo?.odd);
+  const oddTexto = Number.isFinite(odd) ? odd.toFixed(2) : ODD_FALLBACK_S1.toFixed(2);
+  const origem = oddInfo?.fonte === 'ao-vivo' ? 'ao vivo' : 'fallback';
+  const gols = Number(jogo?.golsCasa) + Number(jogo?.golsFora);
+  const linha = Number.isFinite(gols) ? (gols + 0.5).toFixed(1) : '0.5';
+  return [
+    '🔥 S1 — ABAFA REAL (Over +0.5 FT)',
+    '',
+    `🏆 Liga: ${jogo.liga}`,
+    `⚽ Times: ${jogo.casa} x ${jogo.fora}`,
+    `📊 Placar: ${jogo.golsCasa} x ${jogo.golsFora} | Minuto: ${jogo.minuto}'`,
+    `🎯 xG total: ${Number.isFinite(xg) ? xg.toFixed(2) : '—'} | 🥅 No alvo: ${Number.isFinite(chutes) ? chutes : '—'} | 🚩 Escanteios: ${Number.isFinite(escanteios) ? escanteios : '—'}`,
+    `📌 Mercado: Over ${linha} FT`,
+    `💰 Odd: ${oddTexto} (${origem})`,
+    `💵 Stake: US$ ${STAKE_S1.toFixed(2).replace('.', ',')}`
+  ].join('\n');
+}
+
+function textoMetodoS2(jogo, pressao, oddInfo) {
+  const xg = Number(pressao?.xgTotal);
+  const chutes = Number(pressao?.chutesTotal);
+  const escanteios = Number(pressao?.escanteiosTotal);
+  const odd = Number(oddInfo?.odd);
+  const oddTexto = Number.isFinite(odd) ? odd.toFixed(2) : ODD_FALLBACK_S2.toFixed(2);
+  const origem = oddInfo?.fonte === 'ao-vivo' ? 'ao vivo' : 'fallback';
+  const gols = Number(jogo?.golsCasa) + Number(jogo?.golsFora);
+  const linha = Number.isFinite(gols) ? (gols + 1.5).toFixed(1) : '1.5';
+  return [
+    '🧊 S2 — JOGO MORTO (Under +1.5 FT)',
+    '',
+    `🏆 Liga: ${jogo.liga}`,
+    `⚽ Times: ${jogo.casa} x ${jogo.fora}`,
+    `📊 Placar: ${jogo.golsCasa} x ${jogo.golsFora} | Minuto: ${jogo.minuto}'`,
+    `🎯 xG total: ${Number.isFinite(xg) ? xg.toFixed(2) : '—'} | 🥅 No alvo: ${Number.isFinite(chutes) ? chutes : '—'} | 🚩 Escanteios: ${Number.isFinite(escanteios) ? escanteios : '—'}`,
+    `📌 Mercado: Under ${linha} FT`,
+    `💰 Odd: ${oddTexto} (${origem})`,
+    `💵 Stake: US$ ${STAKE_S2.toFixed(2).replace('.', ',')}`
+  ].join('\n');
+}
+
 function textoMetodoU(jogo, pressao, oddInfo) {
   const xg = Number(pressao?.xgTotal);
   const chutes = Number(pressao?.chutesTotal);
@@ -3207,6 +3253,51 @@ function naJanelaShadowS2(jogo) {
 
 function jaTemShadowMetodo(jogo, metodo) {
   return auditoriaShadow().entradas.some((item) => item.metodo === metodo && item.fixtureId === jogo.id);
+}
+
+function entradaShadowDoJogo(jogo, metodo) {
+  return auditoriaShadow().entradas.find((item) => item.metodo === metodo && item.fixtureId === jogo.id) || null;
+}
+
+async function pressaoComCacheSniper(jogo) {
+  const salvo = cachePressaoU.get(jogo.id);
+  const cacheRecente = Boolean(salvo?.pressao) && Date.now() - Number(salvo.em) < COOLDOWN_ESTATISTICA_MS;
+  if (cacheRecente) return salvo.pressao;
+  if (podeEstatistica(jogo, Date.now())) {
+    if (estatisticaPausadaPorSaldo()) return null;
+    const corpo = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
+    if (!corpo) return null;
+    cooldownEstatisticaSniper.set(jogo.id, Date.now());
+    const pressao = resumoPressao(corpo.response, jogo);
+    if (pressao) cachePressaoU.set(jogo.id, { em: Date.now(), pressao });
+    return pressao;
+  }
+  return salvo?.pressao || null;
+}
+
+async function dispararMetodoSniperSeCouber(jogo, pressao) {
+  const aberto = sniperLiberado(jogo);
+  const tier1 = ehTier1(jogo);
+  const metodoBruto = tier1 && aberto ? classificarMetodoSniper(jogo, pressao) : null;
+  const politica = metodoBruto
+    ? decisaoMetodoRanking(rankingLigas.get(Number(jogo.idLiga)), metodoBruto)
+    : { enviar: false, cabecalho: '' };
+  const metodo = politica.enviar ? metodoBruto : null;
+  if (!metodo) return null;
+  const chaveAlerta = `${jogo.id}_${jogo.tempo}`;
+  const jaEnviado = alertasSniperEnviados.has(chaveAlerta);
+  await dispararAlerta(
+    chaveAlerta,
+    alertasSniperEnviados,
+    textoMetodoSniper(metodo, jogo, pressao, politica.cabecalho),
+    `[SNIPER ${metodo}] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}'`
+  );
+  if (metodo === 'B' && !jaEnviado && alertasSniperEnviados.has(chaveAlerta)) {
+    try { await registrarShadowB(jogo, pressao); } catch (erro) {
+      console.warn(`[SHADOW] registro B ignorado: ${erro?.message || erro}`);
+    }
+  }
+  return metodo;
 }
 
 function linhaMaisGols(gols, extra) {
@@ -3746,40 +3837,65 @@ async function cicloSniperXG() {
     }
     const filaS = [];
     for (const jogo of jogos) {
-      const faltaS1 = naJanelaShadowS1(jogo) && !jaTemShadowMetodo(jogo, 'S1');
-      const faltaS2 = naJanelaShadowS2(jogo) && !jaTemShadowMetodo(jogo, 'S2');
+      const faltaS1 = naJanelaShadowS1(jogo) && (!jaTemShadowMetodo(jogo, 'S1') || !alertasMetodoS1Enviados.has(`S1-${jogo.id}`));
+      const faltaS2 = naJanelaShadowS2(jogo) && (!jaTemShadowMetodo(jogo, 'S2') || !alertasMetodoS2Enviados.has(`S2-${jogo.id}`));
       if (!faltaS1 && !faltaS2) continue;
       filaS.push(jogo);
     }
     for (const jogo of filaS) {
       try {
-        let pressaoS = null;
-        const salvoS = cachePressaoU.get(jogo.id);
-        const cacheRecenteS = Boolean(salvoS?.pressao) && Date.now() - Number(salvoS.em) < COOLDOWN_ESTATISTICA_MS;
-        if (cacheRecenteS) {
-          pressaoS = salvoS.pressao;
-        } else if (podeEstatistica(jogo, Date.now())) {
+        if (estatisticaPausadaPorSaldo()) break;
+        const pressaoS = await pressaoComCacheSniper(jogo);
+        if (!pressaoS) {
           if (estatisticaPausadaPorSaldo()) break;
-          const corpoS = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
-          if (!corpoS) {
-            if (estatisticaPausadaPorSaldo()) break;
-            continue;
-          }
-          cooldownEstatisticaSniper.set(jogo.id, Date.now());
-          pressaoS = resumoPressao(corpoS.response, jogo);
-          if (pressaoS) cachePressaoU.set(jogo.id, { em: Date.now(), pressao: pressaoS });
-        } else if (salvoS?.pressao) {
-          pressaoS = salvoS.pressao;
+          continue;
         }
-        if (!pressaoS) continue;
         try { await registrarShadowS1(jogo, pressaoS); } catch (erro) {
           console.warn(`[SHADOW] registro S1 ignorado: ${erro?.message || erro}`);
         }
         try { await registrarShadowS2(jogo, pressaoS); } catch (erro) {
           console.warn(`[SHADOW] registro S2 ignorado: ${erro?.message || erro}`);
         }
+        if (qualificaShadowS1(jogo, pressaoS) && !alertasMetodoS1Enviados.has(`S1-${jogo.id}`)) {
+          const entradaS1 = entradaShadowDoJogo(jogo, 'S1');
+          await dispararAlerta(
+            `S1-${jogo.id}`,
+            alertasMetodoS1Enviados,
+            textoMetodoS1(jogo, pressaoS, { odd: entradaS1?.odd, fonte: entradaS1?.oddFonte }),
+            `[S1] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' xG ${Number(pressaoS.xgTotal).toFixed(2)}`
+          );
+        }
+        if (qualificaShadowS2(jogo, pressaoS) && !alertasMetodoS2Enviados.has(`S2-${jogo.id}`)) {
+          const entradaS2 = entradaShadowDoJogo(jogo, 'S2');
+          await dispararAlerta(
+            `S2-${jogo.id}`,
+            alertasMetodoS2Enviados,
+            textoMetodoS2(jogo, pressaoS, { odd: entradaS2?.odd, fonte: entradaS2?.oddFonte }),
+            `[S2] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' xG ${Number(pressaoS.xgTotal).toFixed(2)}`
+          );
+        }
       } catch (erro) {
         console.warn(`[SHADOW S] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+      }
+    }
+    const filaSniper = [];
+    for (const jogo of jogos) {
+      if (!sniperLiberado(jogo) || !ehTier1(jogo)) continue;
+      const chaveAlerta = `${jogo.id}_${jogo.tempo}`;
+      if (alertasSniperEnviados.has(chaveAlerta)) continue;
+      filaSniper.push(jogo);
+    }
+    for (const jogo of ordenarFilaEstatisticas(filaSniper)) {
+      try {
+        if (estatisticaPausadaPorSaldo()) break;
+        const pressaoSniper = await pressaoComCacheSniper(jogo);
+        if (!pressaoSniper) {
+          if (estatisticaPausadaPorSaldo()) break;
+          continue;
+        }
+        await dispararMetodoSniperSeCouber(jogo, pressaoSniper);
+      } catch (erro) {
+        console.warn(`[SNIPER] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
       }
     }
     const candidatosRadar = [];
@@ -3877,28 +3993,8 @@ async function cicloSniperXG() {
         try { await registrarShadowU28(jogo, pressao); } catch (erro) {
           console.warn(`[SHADOW] registro U28 ignorado: ${erro?.message || erro}`);
         }
-        const aberto = sniperLiberado(jogo);
+        await dispararMetodoSniperSeCouber(jogo, pressao);
         const tier1 = ehTier1(jogo);
-        const metodoBruto = tier1 && aberto ? classificarMetodoSniper(jogo, pressao) : null;
-        const politica = metodoBruto
-          ? decisaoMetodoRanking(rankingLigas.get(Number(jogo.idLiga)), metodoBruto)
-          : { enviar: false, cabecalho: '' };
-        const metodo = politica.enviar ? metodoBruto : null;
-        if (metodo) {
-          const chaveAlerta = `${jogo.id}_${jogo.tempo}`;
-          const jaEnviado = alertasSniperEnviados.has(chaveAlerta);
-          await dispararAlerta(
-            chaveAlerta,
-            alertasSniperEnviados,
-            textoMetodoSniper(metodo, jogo, pressao, politica.cabecalho),
-            `[SNIPER ${metodo}] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}'`
-          );
-          if (metodo === 'B' && !jaEnviado && alertasSniperEnviados.has(chaveAlerta)) {
-            try { await registrarShadowB(jogo, pressao); } catch (erro) {
-              console.warn(`[SHADOW] registro B ignorado: ${erro?.message || erro}`);
-            }
-          }
-        }
         const lado = ladoFavoritoPerdendo(oddsPreJogoMap.get(jogo.id), jogo.golsCasa, jogo.golsFora);
         const favorito = lado ? pressao.lado[lado] : null;
         const naJanelaZebra = minutoNoIntervalo(jogo.status, jogo.minuto, 10, 65, ['1H', 'HT', '2H', 'LIVE']);

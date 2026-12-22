@@ -8,6 +8,21 @@ export const METODOS_ENTRADA = [
   { id: 'MANUAL', rotulo: 'Manual (Fora de Padrão)', badge: 'Manual' }
 ];
 
+export const MERCADOS_ENTRADA = [
+  { id: 'Back Favorito', rotulo: 'Back Favorito' },
+  { id: 'Lay Zebra', rotulo: 'Lay Zebra' },
+  { id: 'Lay Favorito', rotulo: 'Lay Favorito' }
+];
+
+const IDS_MERCADO = new Set(MERCADOS_ENTRADA.map((item) => item.id));
+
+export function mercadoEntradaAceito(valor) {
+  const texto = String(valor || '').trim();
+  if (!texto) return '';
+  if (IDS_MERCADO.has(texto)) return texto;
+  return texto;
+}
+
 const IDS_METODO = new Set(METODOS_ENTRADA.map((item) => item.id));
 
 function semAcento(valor) {
