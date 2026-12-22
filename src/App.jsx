@@ -504,6 +504,15 @@ function apostaContaNaBanca(aposta) {
   return Boolean(dia) && dia >= INICIO_METODO;
 }
 
+const CORTE_RECOMECO_BANCA_MS = Date.parse('2026-12-22T22:50:00.000Z');
+
+function aporteContaNaBanca(item) {
+  const marco = Date.parse(String(item?.em || ''));
+  if (Number.isFinite(marco) && marco > 0) return marco >= CORTE_RECOMECO_BANCA_MS;
+  const dia = String(item?.data || '').slice(0, 10);
+  return Boolean(dia) && dia > '2026-12-22';
+}
+
 function aporteDoRegistro(linha, notaInformada) {
   const valor = Number(linha?.valor ?? linha?.stake ?? linha?.lucro);
   const dataBruta = String(linha?.data || linha?.created_at || linha?.em || '');
@@ -668,7 +677,7 @@ function bancaConsolidada(apostas, listaAportes) {
   const lucro = (Array.isArray(apostas) ? apostas : [])
     .filter(apostaContaNaBanca)
     .reduce((total, aposta) => total + entryNetProfit(aposta), 0);
-  const origem = Array.isArray(listaAportes) ? listaAportes : lerAportes();
+  const origem = (Array.isArray(listaAportes) ? listaAportes : lerAportes()).filter(aporteContaNaBanca);
   const totalAportes = origem.reduce((total, item) => total + (Number(item.valor) || 0), 0);
   return roundMoney(BANCA_OPERACIONAL + lucro + totalAportes);
 }
@@ -2346,7 +2355,7 @@ export default function App() {
       if (!/^\d{4}-\d{2}$/.test(key)) return;
       profits.set(key, (profits.get(key) || 0) + entryNetProfit(bet));
     });
-    aportes.forEach((item) => {
+    aportes.filter(aporteContaNaBanca).forEach((item) => {
       if (/^\d{4}-\d{2}$/.test(item.mes)) profits.set(item.mes, profits.get(item.mes) || 0);
     });
     if (/^\d{4}-\d{2}$/.test(currentMonthKey)) {
@@ -2357,7 +2366,7 @@ export default function App() {
     let running = BANCA_OPERACIONAL;
     [...profits.keys()].sort().forEach((key) => {
       const profit = roundMoney(profits.get(key) || 0);
-      const aporteMes = roundMoney(aportes.reduce((total, item) => total + (item.mes === key ? Number(item.valor) || 0 : 0), 0));
+      const aporteMes = roundMoney(aportes.filter(aporteContaNaBanca).reduce((total, item) => total + (item.mes === key ? Number(item.valor) || 0 : 0), 0));
       const initial = roundMoney(running);
       const finalBank = roundMoney(initial + profit + aporteMes);
       months[key] = {
