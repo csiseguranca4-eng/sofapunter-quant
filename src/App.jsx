@@ -114,7 +114,7 @@ function AcoesMercado({ stake, onStake, onSheet, onMultipla, naMultipla, destaqu
       </div>
       <div className="grid grid-cols-2 gap-2">
         <div className="relative min-w-0">
-          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-500 font-semibold">R$</span>
+          <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[10px] text-gray-500 font-semibold">US$</span>
           <input
             type="number"
             step="0.01"
@@ -131,7 +131,7 @@ function AcoesMercado({ stake, onStake, onSheet, onMultipla, naMultipla, destaqu
           Enviar para Planilha
         </button>
       </div>
-      <p className="text-[10px] font-semibold text-amber-300">Perda máxima: -R$ {perdaMeiaStake(stake)}</p>
+      <p className="text-[10px] font-semibold text-amber-300">Perda máxima: -US$ {perdaMeiaStake(stake)}</p>
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -304,7 +304,7 @@ function formatRecapDate(value) {
 
 function signedMoney(value) {
   const n = Number(value) || 0;
-  return `${n >= 0 ? '+' : '-'}R$ ${Math.abs(n).toFixed(2)}`;
+  return `${n >= 0 ? '+' : '-'}US$ ${Math.abs(n).toFixed(2)}`;
 }
 
 function signedUnits(value) {
@@ -1857,7 +1857,7 @@ export default function App() {
     const modo = modoEntrada(entradaManual.modo);
     const metodoSalvo = normalizarMetodo(entradaManual.metodo) || 'MANUAL';
     if (!Number.isFinite(stake) || !(stake > 0)) {
-      setEntradaManual((atual) => ({ ...atual, erro: 'Informe a stake em R$.' }));
+      setEntradaManual((atual) => ({ ...atual, erro: 'Informe a stake em US$.' }));
       return;
     }
     let returnedAmount = 0;
@@ -2190,7 +2190,7 @@ export default function App() {
     if (!bet) return;
 
     const inputVal = prompt(
-      `Jogo: ${bet.match}\nStake apostada: R$ ${Number(bet.stake).toFixed(2)}\n\nQuanto a casa devolveu no Saque/Cashout? (Ex: 2.31):`,
+      `Jogo: ${bet.match}\nStake apostada: US$ ${Number(bet.stake).toFixed(2)}\n\nQuanto a casa devolveu no Saque/Cashout? (Ex: 2.31):`,
       bet.returnedAmount > 0 ? bet.returnedAmount.toString() : ''
     );
 
@@ -2403,10 +2403,10 @@ export default function App() {
     aportes
   };
   protocoloRef.current = {
-    stake: regraStake.stakeCongelada,
+    stake: STAKE_PADRAO,
     fase: regraStake.fase,
     percentual: regraStake.percentual,
-    legenda: regraStake.legenda
+    legenda: `Stake padrão US$ ${STAKE_PADRAO.toFixed(2).replace('.', ',')}`
   };
   const incluirAporteNaLista = (aporte) => {
     setAportes((atual) => {
@@ -2474,14 +2474,14 @@ export default function App() {
     ? {
         netProfit: monthLedger.totalProfit,
         growth: monthLedger.historicalGrowth,
-        subtitle: `Banca Inicial: R$ ${monthLedger.primary.toFixed(2).replace('.', ',')} ➔ Atual: R$ ${monthLedger.current.toFixed(2).replace('.', ',')}`
+        subtitle: `Banca Inicial: US$ ${monthLedger.primary.toFixed(2).replace('.', ',')} ➔ Atual: US$ ${monthLedger.current.toFixed(2).replace('.', ',')}`
       }
     : {
         netProfit: selectedMonth?.profit || 0,
         growth: selectedMonth?.growth || 0,
         subtitle: profitSelectValue === 'CURRENT'
-          ? `Banca Inicial do Mês: R$ ${(selectedMonth?.initial ?? BANCA_OPERACIONAL).toFixed(2).replace('.', ',')}`
-          : `Banca Base: R$ ${(selectedMonth?.initial ?? BANCA_OPERACIONAL).toFixed(2).replace('.', ',')} ➔ Final: R$ ${(selectedMonth?.final ?? BANCA_OPERACIONAL).toFixed(2).replace('.', ',')}`
+          ? `Banca Inicial do Mês: US$ ${(selectedMonth?.initial ?? BANCA_OPERACIONAL).toFixed(2).replace('.', ',')}`
+          : `Banca Base: US$ ${(selectedMonth?.initial ?? BANCA_OPERACIONAL).toFixed(2).replace('.', ',')} ➔ Final: US$ ${(selectedMonth?.final ?? BANCA_OPERACIONAL).toFixed(2).replace('.', ',')}`
       };
 
   const periodTitle = profitSelectValue === 'CURRENT' ? 'Lucro Mensal' : 'Lucro';
@@ -2770,8 +2770,8 @@ export default function App() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="bg-[#161b22] border border-gray-800 rounded-xl p-3.5">
             <div className="text-[11px] text-gray-400 font-medium uppercase tracking-wider">Banca Atual</div>
-            <div className="text-xl font-bold text-white mt-1">R$ {bancaExibida.toFixed(2).replace('.', ',')}</div>
-            <div className="text-[10px] text-[#00c853] font-semibold mt-0.5">Banca inicial: R$ {BANCA_OPERACIONAL.toFixed(2).replace('.', ',')} · Stake sugerida: R$ {regraStake.stakeCongelada.toFixed(2).replace('.', ',')} (2%)</div>
+            <div className="text-xl font-bold text-white mt-1">US$ {bancaExibida.toFixed(2).replace('.', ',')}</div>
+            <div className="text-[10px] text-[#00c853] font-semibold mt-0.5">Banca inicial: US$ {BANCA_OPERACIONAL.toFixed(2).replace('.', ',')} · Stake sugerida: US$ {STAKE_PADRAO.toFixed(2).replace('.', ',')}</div>
             <div className="text-[10px] text-gray-400 mt-1">
               Método F (fase BRL): seq. máx. <span className="text-[#00c853] font-semibold">{streakMetodoF.maxSequenciaGreen}G</span>
               {' · '}
@@ -2783,7 +2783,7 @@ export default function App() {
             <div className="text-[11px] text-[#00c853] font-bold uppercase tracking-wider">
               {selectedDate === 'ALL' ? 'Total Apostado' : 'Apostado no Dia'}
             </div>
-            <div className="text-xl font-bold text-white mt-1">R$ {dayStats.totalInvested.toFixed(2)}</div>
+            <div className="text-xl font-bold text-white mt-1">US$ {dayStats.totalInvested.toFixed(2)}</div>
             <div className="text-[10px] text-gray-400 mt-0.5">{dayStats.bets.length} entradas ({dayStats.greens}G | {dayStats.cashouts}C | {dayStats.reds}R)</div>
           </div>
 
@@ -2792,7 +2792,7 @@ export default function App() {
               {selectedDate === 'ALL' ? 'Lucro Total' : 'Resultado do Dia'}
             </div>
             <div className={`text-xl font-bold mt-1 ${dayStats.netProfit >= 0 ? 'text-[#00c853]' : 'text-red-500'}`}>
-              {dayStats.netProfit > 0 ? '+' : dayStats.netProfit < 0 ? '-' : ''}R$ {Math.abs(dayStats.netProfit).toFixed(2)}
+              {dayStats.netProfit > 0 ? '+' : dayStats.netProfit < 0 ? '-' : ''}US$ {Math.abs(dayStats.netProfit).toFixed(2)}
             </div>
             <div className="text-[10px] text-gray-400 mt-0.5">
               Acertos: <strong className="text-[#00c853]">{dayStats.greens}G</strong> | <strong className="text-yellow-400">{dayStats.cashouts}C</strong> | <strong className="text-red-500">{dayStats.reds}R</strong>
@@ -2815,7 +2815,7 @@ export default function App() {
             </select>
             <div className="text-[11px] text-gray-400 font-medium uppercase tracking-wider">{periodTitle}</div>
             <div className={`text-xl font-bold mt-1 ${profitCard.netProfit >= 0 ? 'text-[#00c853]' : 'text-red-500'}`}>
-              {profitCard.netProfit >= 0 ? '+' : ''}R$ {profitCard.netProfit.toFixed(2)}
+              {profitCard.netProfit >= 0 ? '+' : ''}US$ {profitCard.netProfit.toFixed(2)}
             </div>
             <div className={`text-[10px] mt-0.5 font-semibold ${profitCard.growth >= 0 ? 'text-[#00c853]' : 'text-red-400'}`}>
               {growthLabel}: {signedGrowth(profitCard.growth)}
@@ -3107,7 +3107,7 @@ export default function App() {
                                 <span className={(Number(m.fairOdd) > 1 && oddNumero > 1 ? ((oddNumero / Number(m.fairOdd)) - 1) : Number(m.evPercent)) > 0 ? 'text-[#00c853] font-bold' : 'text-red-400 font-bold'}>
                                   +EV: {(Number(m.fairOdd) > 1 && oddNumero > 1 ? ((oddNumero / Number(m.fairOdd)) - 1) * 100 : Number(m.evPercent) || 0).toFixed(1)}%
                                 </span>
-                                {retornoProjetado != null && <span className="text-[#00c853] font-bold">Retorno: +R$ {retornoProjetado.toFixed(2)}</span>}
+                                {retornoProjetado != null && <span className="text-[#00c853] font-bold">Retorno: +US$ {retornoProjetado.toFixed(2)}</span>}
                               </div>
                             </div>
                             <AcoesMercado
@@ -3321,7 +3321,7 @@ export default function App() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold text-white">Entrada manual ao vivo</h3>
-                    <p className="text-[11px] text-gray-400 mt-1">Qualquer jogo alertado pelos radares, em R$.</p>
+                    <p className="text-[11px] text-gray-400 mt-1">Qualquer jogo alertado pelos radares, em US$.</p>
                   </div>
                   <button type="button" onClick={() => setEntradaManualAberta(false)} className="text-xs text-gray-400 hover:text-white">Fechar</button>
                 </div>
@@ -3413,11 +3413,11 @@ export default function App() {
                     />
                   </label>
                   <div className="block text-[11px] text-gray-400">
-                    <span>Stake (R$)</span>
+                    <span>Stake (US$)</span>
                     <div className="mt-1 flex items-center gap-2">
                       <input
                         inputMode="decimal"
-                        aria-label="Stake (R$)"
+                        aria-label="Stake (US$)"
                         value={entradaManual.stake}
                         onChange={(event) => setEntradaManual((atual) => ({ ...atual, stake: event.target.value, erro: '' }))}
                         placeholder="2.03"
@@ -3437,7 +3437,7 @@ export default function App() {
                         ½ Stake
                       </button>
                     </div>
-                    <span className="mt-1 block text-[11px] font-semibold text-sky-300">Sugestão da banca: R$ {Number(protocoloRef.current.stake || 0).toFixed(2).replace('.', ',')} ({protocoloRef.current.legenda})</span>
+                    <span className="mt-1 block text-[11px] font-semibold text-sky-300">Sugestão da banca: US$ {Number(protocoloRef.current.stake || 0).toFixed(2).replace('.', ',')} ({protocoloRef.current.legenda})</span>
                     <span className="mt-1 block text-[11px] font-semibold text-amber-300">{avisoStop(entradaManual.modo, Number(String(entradaManual.stake || '').replace(',', '.')) || protocoloRef.current.stake)}</span>
                   </div>
                 </div>
@@ -3460,7 +3460,7 @@ export default function App() {
                 </div>
                 {entradaManual.status === 'CASHOUT' && (
                   <label className="block text-[11px] text-gray-400">
-                    Valor devolvido (R$)
+                    Valor devolvido (US$)
                     <input
                       inputMode="decimal"
                       value={entradaManual.devolvido}
@@ -3638,7 +3638,7 @@ export default function App() {
                         )
                       )}
                       <div className="text-[11px] text-gray-400 mt-1 flex flex-wrap items-center gap-2">
-                        <span>Participação: R$ {Number(b.stake).toFixed(2).replace('.', ',')}</span>
+                        <span>Participação: US$ {Number(b.stake).toFixed(2).replace('.', ',')}</span>
                         <ResultadoAposta lucro={entryNetProfit(b)} stake={b.stake} status={b.status} />
                       </div>
                     </div>
@@ -3764,9 +3764,9 @@ export default function App() {
                               {m.winRate}%
                             </span>
                           </td>
-                          <td className="py-3 text-right text-gray-300">R$ {m.invested.toFixed(2)}</td>
+                          <td className="py-3 text-right text-gray-300">US$ {m.invested.toFixed(2)}</td>
                           <td className={`py-3 text-right font-bold ${m.profit >= 0 ? 'text-[#00c853]' : 'text-red-500'}`}>
-                            {m.profit >= 0 ? '+' : ''}R$ {m.profit.toFixed(2)}
+                            {m.profit >= 0 ? '+' : ''}US$ {m.profit.toFixed(2)}
                           </td>
                           <td className={`py-3 text-right font-bold ${m.roi >= 0 ? 'text-[#00c853]' : 'text-red-500'}`}>
                             {m.roi >= 0 ? '+' : ''}{m.roi}%
@@ -3899,7 +3899,7 @@ export default function App() {
                 />
               </label>
               <label className="text-[10px] text-gray-400 w-full sm:w-28">
-                Stake (R$)
+                Stake (US$)
                 <input
                   type="number"
                   step="0.01"
