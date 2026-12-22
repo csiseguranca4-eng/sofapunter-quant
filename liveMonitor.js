@@ -1941,6 +1941,13 @@ const alertasMetodoFEnviados = new Set();
 const alertasMetodoUEnviados = new Set();
 const alertasMetodoS1Enviados = new Set();
 const alertasMetodoS2Enviados = new Set();
+const alertasFavoritoGolEnviados = new Set();
+const trilhaPlacarFavorito = new Map();
+const golsFavoritoPendentes = new Map();
+const BANCA_ALERTA_USD = 12.77;
+const STAKE_ALERTA_USD = 1;
+const TETO_LIABILITY_USD = 1.5;
+const ODD_FAVORITO_PRE_MAX = 1.7;
 const cachePressaoU = new Map();
 const oddsPreJogoMap = new Map();
 const cooldownEstatisticaSniper = new Map();
@@ -2139,6 +2146,172 @@ function ladoFavoritoPerdendo(odds, golsCasa, golsFora) {
   if (odds.oddHome <= 1.55 && golsFora === golsCasa + 1) return 'casa';
   if (odds.oddAway <= 1.55 && golsCasa === golsFora + 1) return 'fora';
   return null;
+}
+
+function dinheiroUsd(valor) {
+  return `US$ ${Math.abs(Number(valor) || 0).toFixed(2).replace('.', ',')}`;
+}
+
+function chaveAlertaFavoritoGol(jogo) {
+  return `${jogo.id}_${jogo.golsCasa}x${jogo.golsFora}`;
+}
+
+function classificarFavoritoSofreuGol(jogo, odds, placarAnterior = null) {
+  const casa = Number(jogo?.golsCasa);
+  const fora = Number(jogo?.golsFora);
+  if (!Number.isFinite(casa) || !Number.isFinite(fora) || Math.abs(casa - fora) !== 1) return null;
+  const oddHome = Number(odds?.oddHome);
+  const oddAway = Number(odds?.oddAway);
+  if (!(oddHome > 1) || !(oddAway > 1) || oddHome === oddAway) return null;
+  let lado = null;
+  if (fora === casa + 1 && oddHome < oddAway && oddHome <= ODD_FAVORITO_PRE_MAX) lado = 'casa';
+  if (casa === fora + 1 && oddAway < oddHome && oddAway <= ODD_FAVORITO_PRE_MAX) lado = 'fora';
+  if (!lado) return null;
+  if (placarAnterior) {
+    const golsFavAntes = lado === 'casa' ? Number(placarAnterior.casa) : Number(placarAnterior.fora);
+    const golsFavAgora = lado === 'casa' ? casa : fora;
+    const golsZebraAntes = lado === 'casa' ? Number(placarAnterior.fora) : Number(placarAnterior.casa);
+    const golsZebraAgora = lado === 'casa' ? fora : casa;
+    if (golsFavAgora !== golsFavAntes) return null;
+    if (!(golsZebraAgora > golsZebraAntes)) return null;
+  }
+  return {
+    lado,
+    zebra: lado === 'casa' ? 'fora' : 'casa',
+    oddFavorito: lado === 'casa' ? oddHome : oddAway,
+    oddZebra: lado === 'casa' ? oddAway : oddHome
+  };
+}
+
+function observarCandidatosFavoritoGol(jogos) {
+  const novos = [];
+  const confirmados = [];
+  const vistos = new Set();
+  for (const jogo of jogos || []) {
+    vistos.add(jogo.id);
+    const casa = Number(jogo.golsCasa);
+    const fora = Number(jogo.golsFora);
+    const anterior = trilhaPlacarFavorito.get(jogo.id);
+    trilhaPlacarFavorito.set(jogo.id, { casa, fora });
+    const pendente = golsFavoritoPendentes.get(jogo.id);
+    if (pendente) {
+      if (casa === pendente.casa && fora === pendente.fora) {
+        if (!alertasFavoritoGolEnviados.has(chaveAlertaFavoritoGol(jogo))) confirmados.push(jogo);
+      } else {
+        golsFavoritoPendentes.delete(jogo.id);
+      }
+    }
+    if (!anterior) continue;
+    if (casa === anterior.casa && fora === anterior.fora) continue;
+    if (Math.abs(casa - fora) !== 1) continue;
+    novos.push({ jogo, anterior });
+  }
+  if (trilhaPlacarFavorito.size > 500) {
+    for (const id of trilhaPlacarFavorito.keys()) {
+      if (vistos.has(id)) continue;
+      trilhaPlacarFavorito.delete(id);
+      golsFavoritoPendentes.delete(id);
+      if (trilhaPlacarFavorito.size <= 400) break;
+    }
+  }
+  return { novos, confirmados };
+}
+
+function oddsMatchWinnerAoVivoDe(corpo) {
+  const oddsLista = Array.isArray(corpo?.response?.[0]?.odds) ? corpo.response[0].odds : [];
+  for (const mercado of oddsLista) {
+    const nome = String(mercado?.name || '');
+    if (!/match winner|fulltime result|^1x2$|vencedor/i.test(nome)) continue;
+    if (/half|1st|first|corner|card|booking/i.test(nome)) continue;
+    const valores = Array.isArray(mercado?.values) ? mercado.values : [];
+    const ler = (...nomes) => {
+      const item = valores.find((valor) => nomes.includes(String(valor?.value || '').toLowerCase()));
+      if (!item || item.suspended) return null;
+      const numero = Number(item.odd);
+      return numero > 1 ? Number(numero.toFixed(2)) : null;
+    };
+    const oddHome = ler('home', '1');
+    const oddAway = ler('away', '2');
+    if (oddHome && oddAway) return { oddHome, oddAway };
+  }
+  return null;
+}
+
+async function lerOddMatchWinnerAoVivo(jogo) {
+  try {
+    const corpo = await pedirApiSniper(`/odds/live?fixture=${jogo.id}`, { cacheMs: 60000 });
+    return oddsMatchWinnerAoVivoDe(corpo);
+  } catch {
+    return null;
+  }
+}
+
+function sugerirMercadoFavoritoGol(jogo, pressao, sinal, oddsAoVivo) {
+  const minuto = Number(jogo?.minuto);
+  const restante = Number.isFinite(minuto) ? Math.max(0, 90 - minuto) : 0;
+  const ladoFav = pressao?.lado?.[sinal.lado] || {};
+  const xgFav = Number(ladoFav.xg) || 0;
+  const chutesFav = Number(ladoFav.chutes) || 0;
+  const oddFavVivo = Number(sinal.lado === 'casa' ? oddsAoVivo?.oddHome : oddsAoVivo?.oddAway);
+  const oddZebraVivo = Number(sinal.zebra === 'casa' ? oddsAoVivo?.oddHome : oddsAoVivo?.oddAway);
+  const oddLayZebra = oddZebraVivo > 1 ? oddZebraVivo : Number(sinal.oddZebra);
+  const liabilityCheia = oddLayZebra > 1 ? Number((STAKE_ALERTA_USD * (oddLayZebra - 1)).toFixed(2)) : null;
+  const pressaoBoa = xgFav >= 0.7 || chutesFav >= 3;
+  const tempoParaVirada = restante >= 18;
+  let stakeLay = STAKE_ALERTA_USD;
+  let liabilityLay = liabilityCheia;
+  if (liabilityCheia != null && liabilityCheia > TETO_LIABILITY_USD && oddLayZebra > 1) {
+    stakeLay = Number((TETO_LIABILITY_USD / (oddLayZebra - 1)).toFixed(2));
+    liabilityLay = TETO_LIABILITY_USD;
+  }
+  const layCabeNaBanca = liabilityLay != null && liabilityLay <= TETO_LIABILITY_USD && stakeLay >= 0.5;
+  const mercado = (!tempoParaVirada || !pressaoBoa) && layCabeNaBanca ? 'Lay Zebra' : 'Back Favorito';
+  return {
+    mercado,
+    restante,
+    xgFav,
+    chutesFav,
+    oddFavVivo: oddFavVivo > 1 ? oddFavVivo : null,
+    oddLayZebra: oddLayZebra > 1 ? oddLayZebra : null,
+    stakeLay,
+    liabilityLay,
+    layCabeNaBanca,
+    pressaoBoa,
+    tempoParaVirada
+  };
+}
+
+function textoAlertaFavoritoGol(jogo, sinal, plano) {
+  const nomeFav = sinal.lado === 'casa' ? jogo.casa : jogo.fora;
+  const nomeZebra = sinal.zebra === 'casa' ? jogo.casa : jogo.fora;
+  const oddFavTxt = plano.oddFavVivo ? plano.oddFavVivo.toFixed(2) : '—';
+  const oddLayTxt = plano.oddLayZebra ? plano.oddLayZebra.toFixed(2) : '—';
+  const stakeTxt = plano.mercado === 'Lay Zebra' ? plano.stakeLay : STAKE_ALERTA_USD;
+  const riscoTxt = plano.mercado === 'Lay Zebra'
+    ? dinheiroUsd(plano.liabilityLay)
+    : dinheiroUsd(STAKE_ALERTA_USD);
+  return [
+    '🚨 URGENTE — FAVORITO SOFREU GOL',
+    '',
+    `🏆 Liga: ${jogo.liga}`,
+    `⚽ Times: ${jogo.casa} x ${jogo.fora}`,
+    `📊 Placar: ${jogo.golsCasa} x ${jogo.golsFora} | Minuto: ${jogo.minuto}'`,
+    `⭐ Favorito pré-jogo: ${nomeFav} (odd ${Number(sinal.oddFavorito).toFixed(2)}) agora 1 gol atrás`,
+    `🦓 Zebra na frente: ${nomeZebra} (odd pré ${Number(sinal.oddZebra).toFixed(2)})`,
+    `🎯 xG do favorito: ${plano.xgFav.toFixed(2)} | 🥅 No alvo: ${plano.chutesFav}`,
+    `⏱️ Tempo restante estimado: ${plano.restante}'`,
+    '',
+    `📌 Sugestão: ${plano.mercado}`,
+    plano.mercado === 'Lay Zebra'
+      ? `Odd lay ref. da zebra: ${oddLayTxt}`
+      : `Odd back ref. do favorito: ${oddFavTxt}`,
+    `💵 Stake: ${dinheiroUsd(stakeTxt)}`,
+    plano.mercado === 'Lay Zebra'
+      ? `⚠️ Liability (exposição Lay): ${riscoTxt}`
+      : `⚠️ Risco do Back (stake): ${riscoTxt}`,
+    `🏦 Banca operacional: ${dinheiroUsd(BANCA_ALERTA_USD)} | teto de exposição: ${dinheiroUsd(TETO_LIABILITY_USD)}`,
+    'Não aumente a stake. Confirme liquidez e responsabilidade na Exchange antes de entrar.'
+  ].join('\n');
 }
 
 function guardarOddsPreJogo(jogoId, corpo) {
@@ -3746,8 +3919,56 @@ async function cicloSniperXG() {
     const jogos = (Array.isArray(aoVivo.response) ? aoVivo.response : []).map(jogoAoVivo).filter(Boolean);
     limparRadarEncerrados(new Set(jogos.map((jogo) => jogo.id)));
     observarPlacarLay(jogos);
+    const filaFavoritoGol = observarCandidatosFavoritoGol(jogos);
     try { await acompanharShadow(jogos); } catch (erro) {
       console.warn(`[SHADOW] acompanhamento ignorado: ${erro?.message || erro}`);
+    }
+    for (const item of filaFavoritoGol.novos) {
+      try {
+        if (!oddsPreJogoMap.has(item.jogo.id)) {
+          const corpoOdds = await pedirApiSniper(`/odds?fixture=${item.jogo.id}`);
+          if (corpoOdds) guardarOddsPreJogo(item.jogo.id, corpoOdds);
+        }
+        const sinal = classificarFavoritoSofreuGol(item.jogo, oddsPreJogoMap.get(item.jogo.id), item.anterior);
+        if (!sinal && oddsPreJogoMap.has(item.jogo.id)) continue;
+        golsFavoritoPendentes.set(item.jogo.id, {
+          casa: Number(item.jogo.golsCasa),
+          fora: Number(item.jogo.golsFora),
+          anterior: item.anterior,
+          ...(sinal || {})
+        });
+        console.log(`[FAVORITO GOL] pendente ${item.jogo.casa} x ${item.jogo.fora} ${item.jogo.golsCasa}x${item.jogo.golsFora} ${item.jogo.minuto}'`);
+      } catch (erro) {
+        console.warn(`[FAVORITO GOL] leitura inicial: ${erro?.message || erro}`);
+      }
+    }
+    for (const jogo of filaFavoritoGol.confirmados) {
+      try {
+        const pendente = golsFavoritoPendentes.get(jogo.id);
+        if (!pendente) continue;
+        if (!oddsPreJogoMap.has(jogo.id)) {
+          const corpoOdds = await pedirApiSniper(`/odds?fixture=${jogo.id}`);
+          if (corpoOdds) guardarOddsPreJogo(jogo.id, corpoOdds);
+        }
+        const sinal = classificarFavoritoSofreuGol(jogo, oddsPreJogoMap.get(jogo.id), pendente.anterior) || (pendente.lado ? pendente : null);
+        if (!sinal?.lado) {
+          if (oddsPreJogoMap.has(jogo.id)) golsFavoritoPendentes.delete(jogo.id);
+          continue;
+        }
+        if (estatisticaPausadaPorSaldo()) break;
+        const pressao = await pressaoComCacheSniper(jogo);
+        const oddsAoVivo = await lerOddMatchWinnerAoVivo(jogo);
+        const plano = sugerirMercadoFavoritoGol(jogo, pressao, sinal, oddsAoVivo);
+        await dispararAlerta(
+          chaveAlertaFavoritoGol(jogo),
+          alertasFavoritoGolEnviados,
+          textoAlertaFavoritoGol(jogo, sinal, plano),
+          `[FAVORITO GOL] ${jogo.casa} x ${jogo.fora} ${jogo.golsCasa}x${jogo.golsFora} ${jogo.minuto}' → ${plano.mercado}`
+        );
+        golsFavoritoPendentes.delete(jogo.id);
+      } catch (erro) {
+        console.warn(`[FAVORITO GOL] ${jogo.casa} x ${jogo.fora}: ${erro?.message || erro}`);
+      }
     }
     const agora = Date.now();
     for (const jogo of jogos) {

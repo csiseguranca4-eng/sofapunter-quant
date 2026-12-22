@@ -49,9 +49,9 @@ export function avisoStop(modoId, stake) {
   const modo = modoEntrada(modoId);
   const risco = (Math.round((Number(stake) || 0) * 0.5 * 100) / 100).toFixed(2).replace('.', ',');
   if (modo.id === 'TATICO_1T') {
-    return `Cashout obrigatório no intervalo 45' — não voltar no 2T (Risco est. -R$ ${risco})`;
+    return `Cashout obrigatório no intervalo 45' — não voltar no 2T (Risco est. -US$ ${risco})`;
   }
-  return `Stop obrigatório aos 80' (Risco est. -R$ ${risco})`;
+  return `Stop obrigatório aos 80' (Risco est. -US$ ${risco})`;
 }
 
 export function cabeModo() {

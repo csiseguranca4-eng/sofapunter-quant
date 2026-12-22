@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { LIGAS_RANKING } from './rankingLigas.js';
-import { dentroDoPeriodo, hojeSaoPaulo, montarPerformance } from './metodosEntrada.js';
+import { dentroDoPeriodo, hojeSaoPaulo, montarPerformance, normalizarMetodo } from './metodosEntrada.js';
 
 const PERIODOS = [
   ['mes', 'Mês Atual'],
@@ -25,7 +25,7 @@ const FAIXAS_ODD = [
 function dinheiro(valor) {
   const n = Number(valor) || 0;
   const sinal = n > 0 ? '+' : n < 0 ? '-' : '';
-  return `${sinal}R$ ${Math.abs(n).toFixed(2).replace('.', ',')}`;
+  return `${sinal}US$ ${Math.abs(n).toFixed(2).replace('.', ',')}`;
 }
 
 function percentual(valor) {
@@ -62,6 +62,21 @@ function classificarPlacarEntrada(aposta) {
   if (texto.includes('0.5') || texto.includes('0x0')) return '0x0 (Over 0.5)';
   if (texto.includes('2.5') || texto.includes('1x1')) return '1x1 (Over 2.5)';
   return 'Outros / Não marcado';
+}
+
+function passaFiltroMetodo(aposta, filtro) {
+  const metodo = normalizarMetodo(aposta?.metodo);
+  if (filtro === 'validados') return metodo === 'A+' || metodo === 'A';
+  if (filtro === 'manuais') return metodo === 'MANUAL';
+  return true;
+}
+
+function chaveMercado(aposta) {
+  const bruto = String(aposta?.mercado || aposta?.market || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!bruto) return { chave: '', nome: 'Não informado' };
+  return { chave: bruto.toLocaleLowerCase('pt-BR'), nome: bruto };
 }
 
 function resumirGrupo(grupo) {
@@ -114,6 +129,25 @@ export default function PerformanceLigas({ apostas }) {
 
     return { faixas, cenarios };
   }, [apostas, periodo, hoje]);
+
+  const porMercado = useMemo(() => {
+    const finalizadas = (Array.isArray(apostas) ? apostas : []).filter((a) => {
+      const st = String(a?.status || '').toUpperCase();
+      if (st !== 'GREEN' && st !== 'RED' && st !== 'CASHOUT') return false;
+      return dentroDoPeriodo(a, periodo, hoje) && passaFiltroMetodo(a, filtro);
+    });
+
+    const grupos = new Map();
+    for (const aposta of finalizadas) {
+      const { chave, nome } = chaveMercado(aposta);
+      if (!grupos.has(chave)) grupos.set(chave, { chave, nome, itens: [] });
+      grupos.get(chave).itens.push(aposta);
+    }
+
+    return [...grupos.values()]
+      .map((grupo) => ({ chave: grupo.chave, nome: grupo.nome, ...resumirGrupo(grupo.itens) }))
+      .sort((a, b) => b.lucro - a.lucro || a.nome.localeCompare(b.nome, 'pt-BR'));
+  }, [apostas, periodo, filtro, hoje]);
 
   return (
     <div className="mt-5 space-y-4">
@@ -179,7 +213,52 @@ export default function PerformanceLigas({ apostas }) {
                     <td className="py-2.5 pr-3 text-right text-yellow-300">{linha.stops}</td>
                     <td className="py-2.5 pr-3 text-right text-red-300">{linha.reds}</td>
                     <td className="py-2.5 pr-3 text-right">{linha.taxaAcerto == null ? '—' : `${linha.taxaAcerto.toFixed(1).replace('.', ',')}%`}</td>
-                    <td className="py-2.5 pr-3 text-right">R$ {linha.apostado.toFixed(2).replace('.', ',')}</td>
+                    <td className="py-2.5 pr-3 text-right">US$ {linha.apostado.toFixed(2).replace('.', ',')}</td>
+                    <td className={`py-2.5 pr-3 text-right font-semibold ${classeRoi(linha.lucro)}`}>{dinheiro(linha.lucro)}</td>
+                    <td className={`py-2.5 text-right font-semibold ${classeRoi(linha.roiReal)}`}>{percentual(linha.roiReal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="bg-[#161b22] border border-gray-800 rounded-xl p-4">
+        <h4 className="text-sm font-bold text-white">Desempenho real por mercado</h4>
+        <p className="text-[11px] text-gray-500 mt-1">
+          Agrupa as entradas finalizadas pelo mercado digitado. Back Favorito, Lay Zebra e Lay Favorito aparecem em linhas separadas.
+        </p>
+        {porMercado.length === 0 ? (
+          <p className="text-xs text-gray-500 mt-4">Nenhuma entrada finalizada neste período.</p>
+        ) : (
+          <div className="overflow-x-auto mt-3">
+            <table className="w-full text-left text-xs min-w-[860px]">
+              <thead>
+                <tr className="border-b border-gray-800 text-gray-400">
+                  <th className="pb-2 pr-3 font-medium">Mercado</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Jogos</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Greens</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Cashouts/Stops</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Reds</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Acerto</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Odd média</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Apostado</th>
+                  <th className="pb-2 pr-3 font-medium text-right">Lucro líquido</th>
+                  <th className="pb-2 font-medium text-right">ROI real</th>
+                </tr>
+              </thead>
+              <tbody>
+                {porMercado.map((linha) => (
+                  <tr key={linha.chave || 'nao-informado'} className="border-b border-gray-800/70 text-gray-200">
+                    <td className="py-2.5 pr-3 font-semibold text-white">{linha.nome}</td>
+                    <td className="py-2.5 pr-3 text-right">{linha.jogos}</td>
+                    <td className="py-2.5 pr-3 text-right text-[#00c853]">{linha.greens}</td>
+                    <td className="py-2.5 pr-3 text-right text-yellow-300">{linha.stops}</td>
+                    <td className="py-2.5 pr-3 text-right text-red-300">{linha.reds}</td>
+                    <td className="py-2.5 pr-3 text-right">{linha.taxaAcerto == null ? '—' : `${linha.taxaAcerto.toFixed(1).replace('.', ',')}%`}</td>
+                    <td className="py-2.5 pr-3 text-right text-gray-300">{linha.oddMedia == null ? '—' : linha.oddMedia.toFixed(2).replace('.', ',')}</td>
+                    <td className="py-2.5 pr-3 text-right">US$ {linha.apostado.toFixed(2).replace('.', ',')}</td>
                     <td className={`py-2.5 pr-3 text-right font-semibold ${classeRoi(linha.lucro)}`}>{dinheiro(linha.lucro)}</td>
                     <td className={`py-2.5 text-right font-semibold ${classeRoi(linha.roiReal)}`}>{percentual(linha.roiReal)}</td>
                   </tr>
@@ -262,7 +341,7 @@ export default function PerformanceLigas({ apostas }) {
                   <td className="py-2.5 pr-3 text-right text-red-300">{f.reds}</td>
                   <td className="py-2.5 pr-3 text-right">{f.taxaAcerto == null ? '—' : `${f.taxaAcerto.toFixed(1).replace('.', ',')}%`}</td>
                   <td className="py-2.5 pr-3 text-right text-gray-400">{f.breakeven == null ? '—' : `${f.breakeven.toFixed(1).replace('.', ',')}%`}</td>
-                  <td className="py-2.5 pr-3 text-right">R$ {f.apostado.toFixed(2).replace('.', ',')}</td>
+                  <td className="py-2.5 pr-3 text-right">US$ {f.apostado.toFixed(2).replace('.', ',')}</td>
                   <td className={`py-2.5 pr-3 text-right font-semibold ${classeRoi(f.lucro)}`}>{dinheiro(f.lucro)}</td>
                   <td className={`py-2.5 text-right font-semibold ${classeRoi(f.roiReal)}`}>{percentual(f.roiReal)}</td>
                 </tr>
@@ -304,7 +383,7 @@ export default function PerformanceLigas({ apostas }) {
                     <td className="py-2.5 pr-3 text-right text-red-300">{c.reds}</td>
                     <td className="py-2.5 pr-3 text-right">{c.taxaAcerto == null ? '—' : `${c.taxaAcerto.toFixed(1).replace('.', ',')}%`}</td>
                     <td className="py-2.5 pr-3 text-right text-gray-300">{c.oddMedia == null ? '—' : c.oddMedia.toFixed(2).replace('.', ',')}</td>
-                    <td className="py-2.5 pr-3 text-right">R$ {c.apostado.toFixed(2).replace('.', ',')}</td>
+                    <td className="py-2.5 pr-3 text-right">US$ {c.apostado.toFixed(2).replace('.', ',')}</td>
                     <td className={`py-2.5 pr-3 text-right font-semibold ${classeRoi(c.lucro)}`}>{dinheiro(c.lucro)}</td>
                     <td className={`py-2.5 text-right font-semibold ${classeRoi(c.roiReal)}`}>{percentual(c.roiReal)}</td>
                   </tr>
