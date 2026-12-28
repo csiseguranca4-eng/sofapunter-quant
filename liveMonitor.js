@@ -1941,7 +1941,9 @@ const alertasMetodoFEnviados = new Set();
 const alertasMetodoUEnviados = new Set();
 const alertasMetodoS1Enviados = new Set();
 const alertasMetodoS2Enviados = new Set();
+const METODO_S2_ATIVO = false;
 const alertasFavoritoGolEnviados = new Set();
+const LIGAS_SEM_LIQUIDEZ_FAVORITO_GOL = /non league|national league|southern|northern|isthmian|regional|amateur|reserve|reserves|u19|u20|u21|u23|sub-19|sub-20|sub-21|sub-23|youth|women|femin|friendly|amistoso|club friendlies|cup -|npfl|division 3|division 4|3\. liga|4\.|tercera|serie d|serie c2|oberliga/i;
 const trilhaPlacarFavorito = new Map();
 const golsFavoritoPendentes = new Map();
 const BANCA_ALERTA_USD = 12.77;
@@ -2156,7 +2158,26 @@ function chaveAlertaFavoritoGol(jogo) {
   return `${jogo.id}_${jogo.golsCasa}x${jogo.golsFora}`;
 }
 
+function ligaSemLiquidezFavoritoGol(jogo) {
+  const rotulo = `${jogo?.liga || ''} ${jogo?.pais || ''}`;
+  return LIGAS_SEM_LIQUIDEZ_FAVORITO_GOL.test(rotulo);
+}
+
+function pressaoFavoritoGolTemFeed(pressao, sinal) {
+  if (!pressao || !sinal?.lado) return false;
+  const ladoFav = pressao?.lado?.[sinal.lado] || {};
+  const xgFavorito = Number(ladoFav.xg) || 0;
+  const chutesAlvoFavorito = Number(ladoFav.chutes) || 0;
+  if (!(xgFavorito > 0 || chutesAlvoFavorito > 0)) return false;
+  const pressaoZerada = !(Number(pressao.xgTotal) > 0)
+    && !(Number(pressao.chutesTotal) > 0)
+    && !(Number(pressao.escanteiosTotal) > 0)
+    && !(Number(pressao.finalizacoes) > 0);
+  return !pressaoZerada;
+}
+
 function classificarFavoritoSofreuGol(jogo, odds, placarAnterior = null) {
+  if (ligaSemLiquidezFavoritoGol(jogo)) return null;
   const casa = Number(jogo?.golsCasa);
   const fora = Number(jogo?.golsFora);
   if (!Number.isFinite(casa) || !Number.isFinite(fora) || Math.abs(casa - fora) !== 1) return null;
@@ -3552,6 +3573,7 @@ async function registrarShadowS1(jogo, pressao) {
 }
 
 async function registrarShadowS2(jogo, pressao) {
+  if (!METODO_S2_ATIVO) return;
   await shadowPronto;
   if (!qualificaShadowS2(jogo, pressao)) return;
   const livro = auditoriaShadow();
@@ -3955,8 +3977,13 @@ async function cicloSniperXG() {
           if (oddsPreJogoMap.has(jogo.id)) golsFavoritoPendentes.delete(jogo.id);
           continue;
         }
+        if (ligaSemLiquidezFavoritoGol(jogo)) {
+          golsFavoritoPendentes.delete(jogo.id);
+          continue;
+        }
         if (estatisticaPausadaPorSaldo()) break;
         const pressao = await pressaoComCacheSniper(jogo);
+        if (!pressaoFavoritoGolTemFeed(pressao, sinal)) continue;
         const oddsAoVivo = await lerOddMatchWinnerAoVivo(jogo);
         const plano = sugerirMercadoFavoritoGol(jogo, pressao, sinal, oddsAoVivo);
         await dispararAlerta(
@@ -4059,7 +4086,7 @@ async function cicloSniperXG() {
     const filaS = [];
     for (const jogo of jogos) {
       const faltaS1 = naJanelaShadowS1(jogo) && (!jaTemShadowMetodo(jogo, 'S1') || !alertasMetodoS1Enviados.has(`S1-${jogo.id}`));
-      const faltaS2 = naJanelaShadowS2(jogo) && (!jaTemShadowMetodo(jogo, 'S2') || !alertasMetodoS2Enviados.has(`S2-${jogo.id}`));
+      const faltaS2 = METODO_S2_ATIVO && naJanelaShadowS2(jogo) && (!jaTemShadowMetodo(jogo, 'S2') || !alertasMetodoS2Enviados.has(`S2-${jogo.id}`));
       if (!faltaS1 && !faltaS2) continue;
       filaS.push(jogo);
     }
@@ -4074,8 +4101,10 @@ async function cicloSniperXG() {
         try { await registrarShadowS1(jogo, pressaoS); } catch (erro) {
           console.warn(`[SHADOW] registro S1 ignorado: ${erro?.message || erro}`);
         }
-        try { await registrarShadowS2(jogo, pressaoS); } catch (erro) {
-          console.warn(`[SHADOW] registro S2 ignorado: ${erro?.message || erro}`);
+        if (METODO_S2_ATIVO) {
+          try { await registrarShadowS2(jogo, pressaoS); } catch (erro) {
+            console.warn(`[SHADOW] registro S2 ignorado: ${erro?.message || erro}`);
+          }
         }
         if (qualificaShadowS1(jogo, pressaoS) && !alertasMetodoS1Enviados.has(`S1-${jogo.id}`)) {
           const entradaS1 = entradaShadowDoJogo(jogo, 'S1');
@@ -4086,7 +4115,7 @@ async function cicloSniperXG() {
             `[S1] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' xG ${Number(pressaoS.xgTotal).toFixed(2)}`
           );
         }
-        if (qualificaShadowS2(jogo, pressaoS) && !alertasMetodoS2Enviados.has(`S2-${jogo.id}`)) {
+        if (METODO_S2_ATIVO && qualificaShadowS2(jogo, pressaoS) && !alertasMetodoS2Enviados.has(`S2-${jogo.id}`)) {
           const entradaS2 = entradaShadowDoJogo(jogo, 'S2');
           await dispararAlerta(
             `S2-${jogo.id}`,
