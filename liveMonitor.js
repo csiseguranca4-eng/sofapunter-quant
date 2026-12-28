@@ -1941,6 +1941,7 @@ const alertasMetodoFEnviados = new Set();
 const alertasMetodoUEnviados = new Set();
 const alertasMetodoS1Enviados = new Set();
 const alertasMetodoS2Enviados = new Set();
+const alertasMetodoLEnviados = new Set();
 const METODO_S2_ATIVO = false;
 const alertasFavoritoGolEnviados = new Set();
 const LIGAS_SEM_LIQUIDEZ_FAVORITO_GOL = /non league|national league|southern|northern|isthmian|regional|amateur|reserve|reserves|u19|u20|u21|u23|sub-19|sub-20|sub-21|sub-23|youth|women|femin|friendly|amistoso|club friendlies|cup -|npfl|division 3|division 4|3\. liga|4\.|tercera|serie d|serie c2|oberliga/i;
@@ -3194,6 +3195,26 @@ function textoMetodoU(jogo, pressao, oddInfo) {
   ].join('\n');
 }
 
+function textoMetodoL(jogo, sinal, oddInfo) {
+  const nomeFav = sinal.lado === 'casa' ? jogo.casa : jogo.fora;
+  const ladoTicklay = sinal.lado === 'casa' ? 'Home' : 'Away';
+  const oddLay = Number(oddInfo?.odd);
+  const oddLayTexto = Number.isFinite(oddLay) ? oddLay.toFixed(2) : '—';
+  const origemLay = oddInfo?.fonte === 'feed' ? 'do feed' : (oddInfo?.fonte || 'do feed');
+  return [
+    '🛡️ MÉTODO L — LAY GOLEADA FAVORITO',
+    '',
+    `🏆 Liga: ${jogo.liga}`,
+    `⚽ Times: ${jogo.casa} x ${jogo.fora}`,
+    `📊 Placar: ${jogo.golsCasa} x ${jogo.golsFora} | Minuto: ${jogo.minuto}'`,
+    `⭐ Favorito: ${nomeFav} (odd pré-jogo ${Number(sinal.oddFavorito).toFixed(2)}) | Opção: ${sinal.opcao}`,
+    `📌 Mercado na ticklay.com: Placar exato → Lay Any Other ${ladoTicklay} Win`,
+    `💰 Odd lay de referência (${origemLay}): ${oddLayTexto}`,
+    `💵 Responsabilidade sugerida: ${dinheiroUsd(RESPONSABILIDADE_L)} (banca ${dinheiroUsd(BANCA_ALERTA_USD)} | máx. 3 abertas)`,
+    'Confirmar liquidez na coluna CONTRA na ticklay.com. Segurar até FT.'
+  ].join('\n');
+}
+
 async function pressaoMetodoU(jogo) {
   const corpo = await pedirApiSniper(`/fixtures/statistics?fixture=${jogo.id}`);
   if (!corpo) return null;
@@ -3430,6 +3451,16 @@ async function registrarShadowL(jogo, pressao) {
   });
   gravarShadow();
   console.log(`[SHADOW L] ${sinal.opcao} ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' odd ${usada.odd} (${usada.fonte})`);
+  try {
+    await dispararAlerta(
+      `L-${jogo.id}`,
+      alertasMetodoLEnviados,
+      textoMetodoL(jogo, sinal, usada),
+      `[MÉTODO L] ${jogo.casa} x ${jogo.fora} ${jogo.minuto}' opção ${sinal.opcao} odd ${usada.odd} (${usada.fonte})`
+    );
+  } catch (erro) {
+    console.warn(`[MÉTODO L] alerta ignorado: ${erro?.message || erro}`);
+  }
 }
 
 function segundoTempoShadowS(jogo) {
