@@ -3386,6 +3386,8 @@ async function registrarShadowL(jogo, pressao) {
   anotarChutesLay(jogo, pressao, favorito);
   const livro = auditoriaShadow();
   if (livro.entradas.some((item) => item.metodo === 'L' && item.fixtureId === jogo.id)) return;
+  const abertasL = livro.entradas.filter((item) => item.metodo === 'L' && item.status === 'aberta').length;
+  if (abertasL >= 3) return;
   const sinal = qualificaShadowL(jogo, pressao, {
     favorito,
     trilha: trilhaLayGoleada.get(jogo.id)

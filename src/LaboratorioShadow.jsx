@@ -23,6 +23,12 @@ function dinheiro(valor) {
   return `${sinal}R$ ${Math.abs(n).toFixed(2).replace('.', ',')}`;
 }
 
+function dolar(valor) {
+  const n = numero(valor);
+  const sinal = n > 0 ? '+' : n < 0 ? '-' : '';
+  return `${sinal}US$ ${Math.abs(n).toFixed(2).replace('.', ',')}`;
+}
+
 function percentual(valor, comSinal) {
   const n = numero(valor);
   const sinal = comSinal && n > 0 ? '+' : comSinal && n < 0 ? '-' : '';
@@ -66,8 +72,8 @@ export function badgeShadow(item) {
   if (item?.metodo === 'U' && item?.status === 'red') return { texto: 'RED -US$ 4,00', classe: 'bg-red-500/20 text-red-400' };
   if (item?.metodo === 'U-28' && item?.status === 'green') return { texto: `GREEN ${dinheiro(item.lucroVirtual)}`, classe: 'bg-[#00c853]/20 text-[#00c853]' };
   if (item?.metodo === 'U-28' && item?.status === 'red') return { texto: 'RED -US$ 4,00', classe: 'bg-red-500/20 text-red-400' };
-  if (item?.metodo === 'L' && item?.status === 'green') return { texto: `GREEN ${dinheiro(item.lucroVirtual)}`, classe: 'bg-[#00c853]/20 text-[#00c853]' };
-  if (item?.metodo === 'L' && item?.status === 'red') return { texto: 'RED -US$ 20,00', classe: 'bg-red-500/20 text-red-400' };
+  if (item?.metodo === 'L' && item?.status === 'green') return { texto: `GREEN ${dolar(item.lucroVirtual)}`, classe: 'bg-[#00c853]/20 text-[#00c853]' };
+  if (item?.metodo === 'L' && item?.status === 'red') return { texto: 'RED -US$ 1,00', classe: 'bg-red-500/20 text-red-400' };
   if (item?.status === 'sem-gol') return { texto: 'SEM GOL NO HT', classe: 'bg-gray-800 text-gray-300' };
   return { texto: 'EM ANDAMENTO', classe: 'bg-amber-500/15 text-amber-300' };
 }
@@ -305,7 +311,7 @@ export default function LaboratorioShadow() {
         </div>
 
         <div className={`bg-[#161b22] border rounded-xl p-3.5 ${validacaoL.validado ? 'border-[#00c853]/50' : 'border-gray-800'}`}>
-          <div className="text-sm font-bold text-white">Método L — Lay Goleada Favorito (Shadow • Resp. Virtual US$ 20,00)</div>
+          <div className="text-sm font-bold text-white">Método L — Lay Goleada Favorito (Shadow • Resp. Virtual US$ 1,00)</div>
           <div className="grid grid-cols-2 gap-x-3 gap-y-2 mt-3 text-[11px]">
             <div>
               <div className="text-gray-500">Entradas</div>
@@ -325,7 +331,7 @@ export default function LaboratorioShadow() {
             </div>
             <div>
               <div className="text-gray-500">Lucro Virtual</div>
-              <div className={`font-bold ${lucroLPositivo ? 'text-[#00c853]' : 'text-red-400'}`}>{dinheiro(l.lucroVirtual)}</div>
+              <div className={`font-bold ${lucroLPositivo ? 'text-[#00c853]' : 'text-red-400'}`}>{dolar(l.lucroVirtual)}</div>
             </div>
             <div>
               <div className="text-gray-500">ROI</div>

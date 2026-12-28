@@ -9,7 +9,7 @@ import { LIGAS_OFICIAIS } from './ligasOficiais.js';
 import { aceitarPartidaReal, codigoDuplaChance, fetch1WinMatchOdds } from './1win-client.js';
 import { apostaSemApi, garantirFixtureId, iniciarMonitorCarpina, marcarSemApi, sombrasEmMemoria } from './liveMonitor.js';
 import { supabase, TABELA_APOSTAS } from './lib/supabase.js';
-import { ehSentinelaShadow, lerEntradasShadow, mesclarEntradas, semAmostraAntigaU } from './lib/shadowLab.js';
+import { ehSentinelaShadow, lerEntradasShadow, mesclarEntradas, RESPONSABILIDADE_L, semAmostraAntigaU } from './lib/shadowLab.js';
 import {
   STAKE_METODO_F,
   calcularStreaksMetodoF,
@@ -228,7 +228,7 @@ function montarShadowAudit(entradas) {
       reds: redsL,
       taxaAcerto: percentualShadow(greensL, fechadasL),
       lucroVirtual: Number(lucroL.toFixed(2)),
-      roiPercentual: percentualShadow(lucroL, fechadasL * 20)
+      roiPercentual: percentualShadow(lucroL, fechadasL * RESPONSABILIDADE_L)
     },
     entradas: [...lista]
       .sort((a, bItem) => String(bItem?.em || '').localeCompare(String(a?.em || '')))
